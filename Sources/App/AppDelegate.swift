@@ -17,6 +17,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // 맨 앞 앱 추적 시작(예외 목록 판정용).
         ActiveAppMonitor.shared.start()
 
+        // 권한 회수/재허용 감지 — 회수된 채 남은 능동 탭이 시스템 입력을 멈추지 않게 즉시 내린다.
+        AccessibilityPermission.startMonitoringChanges()
+
         NotificationCenter.default.addObserver(
             self,
             selector: #selector(handlePermissionWatchRequested),

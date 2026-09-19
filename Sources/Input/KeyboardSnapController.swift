@@ -30,7 +30,8 @@ final class KeyboardSnapController {
     /// 동작 실행(메뉴에서도 호출).
     func perform(_ action: SnapAction, applicationPID: pid_t? = nil) {
         glog("Keyboard snap executing: \(action.rawValue)")
-        guard AccessibilityPermission.isGranted else {
+        // 탭 콜백에서 도달하는 경로 — tccd IPC 없이 캐시 값만 본다.
+        guard AccessibilityPermission.lastKnownGranted else {
             PermissionNotice.showDenied()
             return
         }

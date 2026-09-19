@@ -137,6 +137,55 @@ enum AccessibilityPermission {
     static func notifyStatusChanged() {
         NotificationCenter.default.post(name: .accessibilityPermissionChanged, object: nil)
     }
+
+    // MARK: 권한 변경(특히 회수) 감지
+
+    /// TCC 접근성 목록이 바뀔 때 macOS가 보내는 분산 알림. 회수를 감지하는 표준 경로다.
+    private static let tccChangedNote = Notification.Name("com.apple.accessibility.api")
+
+    /// 앱 시작 시 1회 — 권한 회수/재허용을 감지한다.
+    /// 회수된 채 능동 이벤트 탭을 켜 두면 WindowServer가 응답 없는 탭에 입력을 붙들어
+    /// 시스템 입력 전체가 멈출 수 있으므로, 회수 즉시 탭을 내리는 것이 목적이다.
+    @MainActor
+    static func startMonitoringChanges() {
+        DistributedNotificationCenter.default().addObserver(forName: tccChangedNote, object: nil, queue: nil) { _ in
+            // 토글 직후 tccd가 안정될 시간을 약간 두고, IPC는 전용 큐에서.
+            refreshAsync(afterDelay: 0.3)
+        }
+    }
+
+    /// 신뢰 상태를 백그라운드에서 다시 읽고, 바뀌었으면 메인에서 전환 처리를 한다.
+    /// 이벤트 탭 콜백처럼 IPC가 금지된 곳에서도 안전하게 부를 수 있다.
+    static func refreshAsync(afterDelay delay: TimeInterval = 0) {
+        requestQueue.asyncAfter(deadline: .now() + delay) {
+            let granted = AXIsProcessTrusted()
+            cacheLock.lock()
+            let changed = granted != cachedGranted
+            cachedGranted = granted
+            cacheLock.unlock()
+            guard changed else { return }
+            glog("접근성 권한 변경 감지 → granted=\(granted)")
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated { handleTransition(granted: granted) }
+            }
+        }
+    }
+
+    @MainActor
+    private static func handleTransition(granted: Bool) {
+        if granted {
+            _ = MouseEventTap.shared.start()
+        } else {
+            // 회수됨: 탭을 즉시 내리고 진행 중이던 모드를 모두 정리한다.
+            MouseEventTap.shared.stop()
+            GridSessionController.shared.cancel()
+            WindowResizeController.shared.cancel()
+            PermissionNotice.showDenied()
+            // 재허용을 감지하면 watcher가 탭을 복구한다.
+            NotificationCenter.default.post(name: .accessibilityPermissionWatchRequested, object: nil)
+        }
+        notifyStatusChanged()
+    }
 }
 
 extension Notification.Name {

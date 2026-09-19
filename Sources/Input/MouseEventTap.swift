@@ -134,7 +134,12 @@ final class MouseEventTap {
         // (정지 감시가 꺼 둔 상태면 감시가 회복 시점에 다시 켠다.)
         if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
             glog("탭 비활성화 감지(\(type.rawValue)) → 재활성")
-            if let tap, !stallGuard.isSuspended { CGEvent.tapEnable(tap: tap, enable: true) }
+            // 권한 회수로 시스템이 탭을 껐을 수 있다 → 신뢰를 백그라운드에서 재확인하고(콜백에서 IPC 금지),
+            // 마지막으로 확인된 신뢰가 없으면 되켜지 않는다. 회수 상태의 능동 탭은 시스템 입력을 멈출 수 있다.
+            AccessibilityPermission.refreshAsync()
+            if let tap, !stallGuard.isSuspended, AccessibilityPermission.lastKnownGranted {
+                CGEvent.tapEnable(tap: tap, enable: true)
+            }
             return pass
         }
 

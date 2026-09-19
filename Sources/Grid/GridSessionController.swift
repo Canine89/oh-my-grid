@@ -14,6 +14,9 @@ final class GridSessionController {
     var hasPending: Bool { pendingWindow != nil }
 
     private var placementRequest = WindowRequest()
+    /// 커밋된 창 배치(적용+검증)의 취소 토큰. `beginDrag`의 매 클릭 `cancel()`에는 살아남고,
+    /// 새 그리드 무장·같은 창 재드래그·새 커밋 때만 교체/취소된다.
+    private var activePlacement: WindowRequest?
     private var sessionGeneration = 0
     private var commitWhenReady = false
     private var checkingDrag = false
@@ -81,6 +84,8 @@ final class GridSessionController {
 
         placementRequest.cancel()
         placementRequest = WindowRequest()
+        activePlacement?.cancel()
+        activePlacement = nil
         sessionGeneration &+= 1
         let generation = sessionGeneration
         commitWhenReady = false
@@ -162,17 +167,22 @@ final class GridSessionController {
         pendingFrame = nil
         targetWindow = nil
         commitWhenReady = false
-        let generation = sessionGeneration
+        // 커밋된 배치는 전용 토큰으로 진행 — 다음 클릭(beginDrag→cancel)이 세대를 올려도 중단되지 않는다.
+        // 이전에는 스냅 직후 아무 곳이나 클릭하면 크기 적용·검증이 끊겨 "스냅이 안 된" 것처럼 보였다.
+        activePlacement?.cancel()
+        let request = WindowRequest()
+        activePlacement = request
         // Let the OS finish its drag before applying the final frame once.
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { [weak self] in
-            guard let self, self.sessionGeneration == generation else { return }
-            AXWindowController.shared.setFrame(frame, for: window, request: self.placementRequest) { [weak self] result in
-                guard self?.sessionGeneration == generation else { return }
+            guard let self, !request.isCancelled else { return }
+            AXWindowController.shared.setFrame(frame, for: window, request: request) { [weak self] result in
+                if let self, self.activePlacement === request { self.activePlacement = nil }
                 switch result {
                 case .success(let actual):
                     NotificationCenter.default.post(name: .gridSnapCommitted, object: nil,
                                                     userInfo: ["pid": actual.pid])
                     glog("grid snap applied: \(rs(actual.frame))")
+                case .failure(.cancelled): break
                 case .failure(let error): PermissionNotice.show(text: error.message)
                 }
             }
@@ -247,11 +257,16 @@ final class GridSessionController {
             checkingDrag = true
             let token = dragToken
             AXWindowController.shared.inspect(candidate) { [weak self] result in
-                guard let self, self.dragToken == token else { return }
+                guard let self else { return }
+                // 토큰이 바뀌었어도(새 드래그 시작) 반드시 리셋 — 남으면 이후 모든 엣지 스냅이 막힌다.
                 self.checkingDrag = false
+                guard self.dragToken == token else { return }
                 guard case .success(let snapshot) = result else { return }
                 if hypot(snapshot.frame.minX - initial.x, snapshot.frame.minY - initial.y) >= self.dragConfirmDistance {
                     self.dragConfirmed = true
+                    // 사용자가 창을 다시 잡았다 → 진행 중이던 이전 배치 검증이 드래그와 싸우지 않게 중단.
+                    self.activePlacement?.cancel()
+                    self.activePlacement = nil
                     if let point = self.latestDragPoint { self.updateEdgeDrag(to: point) }
                 }
             }
@@ -301,6 +316,8 @@ final class GridSessionController {
     /// 엣지 드래그 추적 상태 초기화(미리보기 오버레이는 건드리지 않음 — 호출부에서 별도 정리).
     private func clearEdgeDrag() {
         dragToken &+= 1            // 진행 중인 비동기 캡처 무효화
+        checkingDrag = false
+        latestDragPoint = nil
         dragCandidate = nil
         dragInitialOrigin = nil
         dragStartPoint = nil
