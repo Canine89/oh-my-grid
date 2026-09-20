@@ -6,20 +6,18 @@
     <description>oh-my-grid 업데이트</description>
     <language>ko</language>
     <item>
-      <title>1.9.6</title>
-      <pubDate>Sun, 13 Sep 2026 04:13:24 +0000</pubDate>
-      <sparkle:version>28</sparkle:version>
-      <sparkle:shortVersionString>1.9.6</sparkle:shortVersionString>
+      <title>1.9.7</title>
+      <pubDate>Sun, 20 Sep 2026 23:33:56 +0000</pubDate>
+      <sparkle:version>29</sparkle:version>
+      <sparkle:shortVersionString>1.9.7</sparkle:shortVersionString>
       <sparkle:minimumSystemVersion>26.0</sparkle:minimumSystemVersion>
-      <description><![CDATA[<h2>oh-my-grid 1.9.6</h2>
+      <description><![CDATA[<h2>oh-my-grid 1.9.7</h2>
 <ul>
-<li>업데이트 직후 권한 요청을 처리하는 동안 마우스는 움직이지만 화면의 어떤 것도 클릭·입력할 수 없게 되던 문제 수정. 이벤트 탭 콜백은 메인 스레드에서 돌기 때문에 시스템 권한 요청(동기 IPC)이나 탭 재설치가 메인 스레드를 막으면 시스템 입력 전체가 함께 멈췄습니다.</li>
-<li>시스템 권한 요청을 백그라운드에서 수행해 메인 스레드를 막지 않습니다.</li>
-<li>메인 스레드가 0.5초 이상 응답하지 않으면 이벤트 탭을 자동으로 잠시 해제해 입력이 계속 흐르게 하고, 회복되면 다시 켭니다.</li>
-<li>클릭마다 실행되던 권한 조회(IPC)를 캐시 값으로 대체하고, 창 크기 고정 모드 종료 시 탭 재설치를 콜백 밖으로 옮겼습니다.</li>
-<li>권한 허용 직후 탭 설치가 반복 실패하면 재시도 간격을 늘려 권한 처리 중인 시스템을 더 두드리지 않습니다.</li>
+<li>가장자리 절반 스냅이 몇 번 쓰고 나면 영구히 동작하지 않던 문제 수정 — 드래그 확정용 비동기 창 조회가 도중에 무효화되면 내부 플래그(`checkingDrag`)가 리셋되지 않아 이후 모든 엣지 스냅이 막히던 버그.</li>
+<li>스냅 직후 바로 클릭하면 창 배치(크기 적용·검증)가 중간에 끊겨 스냅이 안 된 것처럼 보이던 문제 수정 — 커밋된 배치는 전용 취소 토큰으로 진행하고, 새 그리드 무장·같은 창 재드래그 때만 중단.</li>
+<li>시스템 설정에서 **손쉬운 사용 권한을 끄면 시스템 입력이 멈추던 문제 수정** — 권한 회수를 즉시 감지해 능동 이벤트 탭을 내리고 진행 중인 모드를 정리하며, 시스템이 끈 탭을 권한 없는 상태에서 다시 켜지 않습니다. 재허용하면 자동 복구.</li>
 </ul>]]></description>
-      <enclosure url="https://github.com/Canine89/oh-my-grid/releases/download/v1.9.6/oh-my-grid-1.9.6.zip" type="application/octet-stream" sparkle:edSignature="kGXoXJr0jlaPiVRx335Q4rY/tCC0ZM6JuJ/hG4ZTZqlicSoP+y2zKCyhO2zyKQwym2UX+Nd3kMlc+fw9VDvvCA==" length="5310942" />
+      <enclosure url="https://github.com/Canine89/oh-my-grid/releases/download/v1.9.7/oh-my-grid-1.9.7.zip" type="application/octet-stream" sparkle:edSignature="sbf7tYFf/Qb1SaNqKhjyuluk4XuNfzaBlxuBOUqU2OCPXPzE/O1QRJDu2MLHXjevQoi1iMtYi6U4DOBR5HWdAA==" length="5315071" />
     </item>
   </channel>
 </rss>
