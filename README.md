@@ -31,8 +31,16 @@ UI 문자열은 영어로 쓰고 `Resources/Localizable.xcstrings` 에 ko 번역
 DMG 설치 + Sparkle 자동 업데이트 방식. 서명에는 Developer ID 인증서(키체인)와
 notarytool 프로필이 필요하다 — 자세한 준비물은 `scripts/release.sh` 헤더 주석 참고.
 
-⚠️ **업데이트 경로는 현재 끊겨 있다.** 저장소 비공개 전환으로 `SUFeedURL` 이
-404 이고, 유료 첫 배포 전에 키·호스팅을 새로 잡아야 한다 → [TODO.md](TODO.md)
+**소스는 이 비공개 저장소, 배포 결과물과 appcast 는 공개 저장소
+[oh-my-grid-releases](https://github.com/Canine89/oh-my-grid-releases) 에 둔다.**
+Sparkle 은 appcast 를 익명으로 받으므로 비공개 저장소로는 자동 업데이트가 불가능하다.
+`release.sh --publish` 가 배포 저장소를 클론해 자산과 appcast 를 올리고, 게시 후
+공개 URL 에서 실제로 받아지는지까지 확인한다.
+
+업데이트 서명키는 키체인의 **`oh-my-grid` 전용 계정**에 있다. 기본 `ed25519` 계정은
+다른 앱과 공유돼 덮어쓰이므로 쓰지 않는다(1.9.1 사고, 1.10.0 직전 재발).
+`generate_keys --account oh-my-grid -x <파일>` 로 백업해 둘 것 — 분실하면 기존
+설치본에 업데이트를 영구히 못 보낸다.
 
 ## 문서
 
