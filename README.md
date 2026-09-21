@@ -163,4 +163,4 @@ Sparkle 자동 업데이트 프레임워크는 MIT 라이선스를 따릅니다.
 - `./scripts/release.sh <버전>` — 새 버전 패키지와 Sparkle appcast 생성
 - `./scripts/release.sh <버전> --publish` — GitHub Release 게시 및 appcast 갱신
 
-앱 배포는 DMG 설치와 Sparkle 자동 업데이트를 사용합니다. 업데이트 서명키는 기존 설치본과의 호환성을 위해 유지해야 합니다.
+앱 배포는 DMG 설치와 Sparkle 자동 업데이트를 사용합니다.
