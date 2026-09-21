@@ -249,11 +249,13 @@ if [ "$PUBLISH" = "1" ]; then
   fi
   git push
   NOTES_FILE="$DIST/release-notes.md"
+  # $NOTES_MD 를 넣어야 해서 heredoc 을 따옴표로 막을 수 없다 →
+  # 본문에 백틱을 쓰면 명령으로 실행된다(1.10.0 에서 실제로 단어가 사라졌다).
   cat > "$NOTES_FILE" <<NOTES
 $NOTES_MD
 
 ---
-`.dmg` 를 열고 **oh-my-grid** 를 `Applications` 폴더로 드래그하세요.
+내려받은 .dmg 를 열고 **oh-my-grid** 를 Applications 폴더로 드래그하세요.
 이미 설치했다면 앱이 자동으로 업데이트합니다.
 NOTES
 
