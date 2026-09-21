@@ -13,7 +13,7 @@
 #   3) Developer ID 서명(inside-out) + Apple 공증(notarytool --wait) + 스테이플
 #   4) 사람이 받을 DMG(공증·스테이플) + Sparkle 업데이트용 ZIP 패키징
 #   5) ZIP 을 EdDSA 개인키(키체인)로 서명 → appcast.xml 생성
-#   6) --publish: 소스 푸시 → 릴리스 자산 업로드/공개 → appcast 푸시 → 캐스크 갱신
+#   6) --publish: 소스 푸시 → 릴리스 자산 업로드/공개 → appcast 푸시
 #
 # 🔑 공증 준비물 (1회): Apple Developer Program($99) 멤버십 활성 → 'Developer ID Application'
 #    인증서(키체인) + notarytool 프로필. 프로필은 아래로 등록:
@@ -260,20 +260,7 @@ NOTES
   git add appcast.xml
   git commit -q -m "release: v$VERSION (appcast 갱신)"
   git push
-  # Homebrew 캐스크(canine89/tap) 버전·sha256 갱신. 이걸 빼먹으면 brew 사용자는 영원히 옛 버전에 머문다(1.6.3→1.9.1 사이 실제 발생).
-  TAP_DIR="$(brew --repository canine89/tap 2>/dev/null || true)"
-  CASK="$TAP_DIR/Casks/oh-my-grid.rb"
-  if [ -f "$CASK" ]; then
-    echo "▸ Homebrew 캐스크 갱신 ($CASK)"
-    git -C "$TAP_DIR" pull --ff-only
-    DMG_SHA="$(shasum -a 256 "$DMG" | cut -d' ' -f1)"
-    sed -i '' -e "s/version \"[^\"]*\"/version \"$VERSION\"/" -e "s/sha256 \"[0-9a-f]*\"/sha256 \"$DMG_SHA\"/" "$CASK"
-    git -C "$TAP_DIR" add Casks/oh-my-grid.rb
-    git -C "$TAP_DIR" commit -q -m "Update oh-my-grid to $VERSION"
-    git -C "$TAP_DIR" push -q && echo "  캐스크 $VERSION ✓"
-  else
-    echo "⚠️ canine89/tap 이 이 Mac에 없어 캐스크를 못 올렸습니다: brew tap canine89/tap 후 다시 --publish"
-  fi
+  # 유료 전환(1.9.7 이후)으로 Homebrew 캐스크 배포를 중단했다. DMG는 구매 페이지에서만 배포한다.
   echo "✅ 게시 완료: $TAG"
 else
   echo

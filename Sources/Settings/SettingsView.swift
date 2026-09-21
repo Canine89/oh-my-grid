@@ -496,7 +496,7 @@ private struct AboutTab: View {
             }
             .font(.system(size: 12))
             Spacer()
-            Text("© 2026 Golden Rabbit · Free & open source")
+            Text("© 2026 Golden Rabbit · All rights reserved")
                 .settingsCaption()
         }
         .padding(.top, 28)

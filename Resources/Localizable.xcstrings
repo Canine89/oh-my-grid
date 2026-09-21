@@ -1241,12 +1241,12 @@
         }
       }
     },
-    "© 2026 Golden Rabbit · Free & open source": {
+    "© 2026 Golden Rabbit · All rights reserved": {
       "localizations": {
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "© 2026 Golden Rabbit · 무료 / 오픈소스"
+            "value": "© 2026 Golden Rabbit · 모든 권리 보유"
           }
         }
       }

@@ -2,13 +2,8 @@
 
 ## 1. 내려받기
 
-Homebrew를 쓰고 있다면 아래 명령으로 설치할 수 있습니다.
-
-```sh
-brew install --cask canine89/tap/oh-my-grid
-```
-
-직접 설치하려면 [Releases](../../releases/latest) 에서 `oh-my-grid-x.x.x.dmg` 를 받습니다.
+구매를 마치면 안내 메일로 다운로드 링크를 보내 드립니다.
+링크에서 `oh-my-grid-x.x.x.dmg` 를 받으세요.
 
 ## 2. Applications 로 드래그
 

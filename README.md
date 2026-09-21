@@ -8,8 +8,8 @@
 
 **Snap any window to a grid with one gesture.** Start dragging a window, click the right mouse button once, and a grid appears over the screen. Sweep across the cells you want and release — the window fills exactly that block. Halves and quarters are also one keystroke away (`⌃⌥←` `⌃⌥→` `⌃⌥↑` `⌃⌥↓`, `⌃⌥U/I/J/K`, `⌃⌥↩` to maximize).
 
-- macOS 26 (Tahoe) or later · lives in the menu bar · free & open source · English / 한국어
-- Install: `brew install --cask canine89/tap/oh-my-grid` or grab the notarized `.dmg` from [Releases](../../releases/latest)
+- macOS 26 (Tahoe) or later · lives in the menu bar · paid app, source available · English / 한국어
+- Install: download the notarized `.dmg` from the purchase page and drag the app into `Applications`
 - Needs the **Accessibility** permission (System Settings → Privacy & Security → Accessibility). No screen recording; app bundles are read only when you choose excluded apps.
 - Trackpad? Press `⌃⌥G` while dragging instead of right-clicking. Everything is configurable in **Settings…**; a first-run guide walks you through it.
 
@@ -19,7 +19,7 @@
 
 드래그하던 창을 **그리드에 맞춰 한 번에 배치**하는 macOS 창 정렬 도구. 창을 옮기는 도중 오른쪽 버튼만 누르면 화면에 그리드가 뜨고, 셀을 가로질러 끌어 놓으면 창이 그 영역에 딱 맞게 들어갑니다.
 
-> macOS 26 (Tahoe) 이상 · 메뉴 막대 상주 · 무료 / 오픈소스
+> macOS 26 (Tahoe) 이상 · 메뉴 막대 상주 · 유료 앱 / 소스 공개(오픈소스 아님)
 
 ---
 
@@ -27,19 +27,13 @@
 
 Windows 에는 **WindowGrid** 라는 훌륭한 창 정렬 도구가 있습니다. 창을 드래그하다 우클릭하면 그리드가 뜨고, 원하는 칸으로 끌어 놓으면 창이 그 영역에 스냅되죠. 마우스만으로 화면을 반·1/4·임의 블록으로 빠르게 나눠 쓸 수 있습니다.
 
-문제는 **WindowGrid 가 Windows 전용**이라는 것. macOS 에는 똑같은 손맛의 도구가 없어서, 직접 만들어 무료로 배포합니다. 그게 oh-my-grid 입니다.
+문제는 **WindowGrid 가 Windows 전용**이라는 것. macOS 에는 똑같은 손맛의 도구가 없어서 직접 만들었습니다. 그게 oh-my-grid 입니다.
 
 ---
 
 ## 📥 설치
 
-Homebrew로 설치할 수 있습니다.
-
-```sh
-brew install --cask canine89/tap/oh-my-grid
-```
-
-또는 [**Releases**](../../releases/latest) 에서 `oh-my-grid-x.x.x.dmg` 를 받아 직접 설치할 수 있습니다.
+구매 후 안내받은 링크에서 `oh-my-grid-x.x.x.dmg` 를 내려받아 설치합니다.
 
 1. `.dmg` 를 열고 **`oh-my-grid` 아이콘을 `Applications` 폴더로 드래그**합니다.
 2. `Applications` 폴더에서 `oh-my-grid` 를 실행합니다. 배포용 DMG는 **Apple Developer ID 서명 및 공증**을 거쳤습니다.
@@ -54,16 +48,12 @@ brew install --cask canine89/tap/oh-my-grid
 
 ### 삭제
 
-Homebrew로 설치했다면 아래 명령으로 삭제할 수 있습니다.
+`응용 프로그램` 폴더에서 `oh-my-grid` 를 휴지통으로 옮기면 됩니다.
+설정까지 함께 지우려면 앱을 종료한 뒤 아래를 실행하세요.
 
 ```sh
-brew uninstall --cask oh-my-grid
-```
-
-설정과 캐시까지 지우는 클린 삭제는 아래 명령을 사용하세요.
-
-```sh
-brew uninstall --cask --zap oh-my-grid
+defaults delete com.goldenrabbit.ohmygrid
+rm -rf ~/Library/Caches/com.goldenrabbit.ohmygrid
 ```
 
 ---
@@ -144,6 +134,25 @@ oh-my-grid 는 다른 앱의 창을 옮기기 위해 **손쉬운 사용(접근�
 
 ---
 
+## 📄 라이선스
+
+oh-my-grid 는 **유료 소프트웨어**이며, 소스 코드는 공개하지만 **오픈소스가 아닙니다**
+(source-available). 전체 조항은 [LICENSE](LICENSE) 를 참고하세요.
+
+- ✅ 소스 열람·연구·보안 감사, 본인 기기에서 개인적·비상업적 목적의 직접 빌드
+- ✅ 이슈·Pull Request 기여 (기여물의 상업적 이용 권리는 Golden Rabbit 에 귀속)
+- ❌ 소스·바이너리의 재배포, 판매·재판매·재실시, 다른 제품으로의 통합
+- ❌ 라이선스·업데이트 검증 로직 우회, 저작권 표시 제거
+
+배포되는 서명·공증 앱의 사용 권리는 구매 시 제공되는 별도 이용 약관을 따릅니다.
+상업적 이용이나 별도 라이선스 문의는 hgpark@goldenrabbit.co.kr 로 연락 주세요.
+
+Sparkle 자동 업데이트 프레임워크는 MIT 라이선스를 따릅니다.
+
+© 2026 Golden Rabbit. All rights reserved.
+
+---
+
 만든 곳: Golden Rabbit · 문의: hgpark@goldenrabbit.co.kr
 
 ## 개발 및 배포
@@ -152,6 +161,6 @@ oh-my-grid 는 다른 앱의 창을 옮기기 위해 **손쉬운 사용(접근�
 - `./scripts/test.sh` — 회귀 테스트
 - `./scripts/release.sh` — Developer ID 서명·공증을 거쳐 DMG와 업데이트용 ZIP 생성
 - `./scripts/release.sh <버전>` — 새 버전 패키지와 Sparkle appcast 생성
-- `./scripts/release.sh <버전> --publish` — GitHub Release 게시 및 appcast·Homebrew 캐스크 갱신
+- `./scripts/release.sh <버전> --publish` — GitHub Release 게시 및 appcast 갱신
 
 앱 배포는 DMG 설치와 Sparkle 자동 업데이트를 사용합니다. 업데이트 서명키는 기존 설치본과의 호환성을 위해 유지해야 합니다.
