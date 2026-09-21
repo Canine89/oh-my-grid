@@ -8,6 +8,7 @@ app.fs.makeAllDirectories(out .. '/frames')
 app.fs.makeAllDirectories(out .. '/motion')
 local gray = app.pixelColor.rgba(102,102,102,255)
 local ink = app.pixelColor.rgba(8,8,8,255)
+local contourInk = app.pixelColor.rgba(35,35,35,255)
 local poses = {
   {name='정면', dx=0, dy=0},
   {name='아래', dx=0, dy=4},
@@ -202,7 +203,25 @@ for _,pose in ipairs(poses) do
    end end
   end
  end
+ -- One logical-pixel outer contour, rebuilt after each deformation.
+ -- Keep it separate from the facial markings and the independent eyes.
+ local border=Image(128,128,ColorMode.RGB)
+ local function faceAt(x,y)
+  return x>=0 and x<64 and y>=0 and y<64
+   and app.pixelColor.rgbaA(face:getPixel(x*2,y*2))>0
+ end
+ for y=1,62 do for x=1,62 do
+  if not faceAt(x,y) then
+   local adjacent=false
+   for oy=-1,1 do for ox=-1,1 do
+    if faceAt(x+ox,y+oy) then adjacent=true end
+   end end
+   if adjacent then pixel(border,x,y,contourInk) end
+  end
+ end end
  sprite.cels[1].image=face
+ local contourLayer=sprite:newLayer();contourLayer.name='Outline'
+ sprite:newCel(contourLayer,1,border,Point(0,0))
  local layer=sprite:newLayer();layer.name='눈 · 입 · 표정'
  sprite:newCel(layer,1,details,Point(0,0))
  local eyes=sprite:newLayer();eyes.name='Eyes'

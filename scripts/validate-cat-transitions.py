@@ -8,7 +8,7 @@ from PIL import Image
 
 root = Path(__file__).resolve().parents[1]
 parser = argparse.ArgumentParser(description=__doc__)
-parser.add_argument('--art', type=Path, default=root / 'assets/cat-active-eyes-v8', help='Artwork revision containing png/정면-dot.png')
+parser.add_argument('--art', type=Path, default=root / 'assets/cat-outlined-v9', help='Artwork revision containing png/정면-dot.png')
 parser.add_argument('--resources', type=Path, default=root / 'Resources/CatMotion', help='Directory containing the body atlas, manifest and separate eyes')
 args = parser.parse_args()
 spec = importlib.util.spec_from_file_location('cat_validation', root / '.agents/skills/aseprite-pixel-character/scripts/validate-cat.py')

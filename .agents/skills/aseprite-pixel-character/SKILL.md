@@ -29,7 +29,7 @@ Paths below are relative to this skill folder (the repository root is three leve
 
 - [Current native generator](../../../scripts/draw-cat-transitions.lua): ten base poses, separate Eyes layer, 72 ordered transitions × ten frames.
 - [Artwork validation](../../../scripts/validate-cat-transitions.py): geometry, endpoints, pixel clusters and eye clearance.
-- [Current editable artwork](../../../assets/cat-active-eyes-v8/): native Aseprite reference, including independent eyes.
+- [Current editable artwork](../../../assets/cat-outlined-v9/): native Aseprite reference, including independent eyes and a separate one-logical-pixel charcoal Outline layer.
 - [Neutral visual reference](assets/neutral-reference.png): view when matching this character.
 - [Runtime player](../../../Sources/Grid/CatCompanion.swift) and [pose/atlas loader](../../../Sources/Grid/CatTransitionLibrary.swift): immediate retargeting and independent eye aim.
 - [Interactive preview/check](../../../Sources/Grid/CatPreviewWindowController.swift): test the real player, not an unrelated static mockup.
