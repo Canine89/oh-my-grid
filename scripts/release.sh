@@ -12,8 +12,8 @@
 #   2) project.yml → Xcode 프로젝트 재생성 → Release 빌드
 #   3) Developer ID 서명(inside-out) + Apple 공증(notarytool --wait) + 스테이플
 #   4) 사람이 받을 DMG(공증·스테이플) + Sparkle 업데이트용 ZIP 패키징
-#   5) ZIP 을 EdDSA 개인키(키체인)로 서명 → appcast.xml 생성
-#   6) --publish: 소스 푸시 → 릴리스 자산 업로드/공개 → appcast 푸시
+#   5) ZIP 을 EdDSA 개인키(키체인 'oh-my-grid' 계정)로 서명 → appcast.xml 생성
+#   6) --publish: 소스 푸시(비공개) → 공개 배포 저장소에 자산 업로드 + appcast 푸시
 #
 # 🔑 공증 준비물 (1회): Apple Developer Program($99) 멤버십 활성 → 'Developer ID Application'
 #    인증서(키체인) + notarytool 프로필. 프로필은 아래로 등록:
@@ -33,10 +33,14 @@ SCHEME="oh-my-grid"
 PROJECT="oh-my-grid.xcodeproj"
 APP_NAME="oh-my-grid.app"
 VOL_NAME="oh-my-grid"
-REPO="Canine89/oh-my-grid"
+# 소스는 비공개, 배포는 공개 저장소로 나뉜다. Sparkle 이 appcast 를 **익명으로** 받아야
+# 하는데 비공개 저장소의 raw/Release 자산은 인증을 요구해 앱 입장에선 404 이기 때문이다.
+REPO="Canine89/oh-my-grid"                      # 소스(비공개)
+RELEASE_REPO="Canine89/oh-my-grid-releases"     # appcast + 빌드 결과물(공개)
+RELEASE_CLONE="$ROOT/build/releases-repo"       # build/ 는 gitignore 대상
 DD="$ROOT/build/dd"
 DIST="$ROOT/dist"
-APPCAST="$ROOT/appcast.xml"
+APPCAST="$ROOT/build/appcast.xml"   # 배포 저장소로 복사해 커밋한다
 
 # --- 인자 파싱: [버전] [--publish] ---
 VERSION_ARG=""
@@ -56,7 +60,7 @@ if [ "$PUBLISH" = "1" ]; then
   command -v gh >/dev/null || { echo "✗ GitHub CLI(gh)가 필요합니다."; exit 1; }
   [ -z "$(git status --porcelain)" ] || { echo "✗ 배포할 소스 변경 사항을 먼저 커밋하세요."; exit 1; }
   # Published assets are immutable: never replace bytes used by an existing appcast.
-  if gh release view "v$VERSION_ARG" --repo "$REPO" >/dev/null 2>&1; then
+  if gh release view "v$VERSION_ARG" --repo "$RELEASE_REPO" >/dev/null 2>&1; then
     echo "✗ v$VERSION_ARG 릴리스가 이미 있습니다. 새 버전을 사용하세요."
     exit 1
   fi
@@ -184,7 +188,9 @@ SIGN_UPDATE="$DD/SourcePackages/artifacts/sparkle/Sparkle/bin/sign_update"
 # 설치본에서 "improperly signed" 오류가 난다(1.9.1에서 실제 발생).
 GENERATE_KEYS="$(dirname "$SIGN_UPDATE")/generate_keys"
 EXPECTED_PUB="$(/usr/libexec/PlistBuddy -c "Print :SUPublicEDKey" "$APP/Contents/Info.plist")"
-ACCOUNT_ARGS=(--account "${OMOG_SPARKLE_ACCOUNT:-ed25519}")
+# 기본 'ed25519' 계정은 다른 앱과 공유돼 덮어쓰이기 쉽다(1.9.1 사고, 1.10.0 직전 재발).
+# oh-my-grid 전용 계정을 쓴다.
+ACCOUNT_ARGS=(--account "${OMOG_SPARKLE_ACCOUNT:-oh-my-grid}")
 ACTUAL_PUB="$("$GENERATE_KEYS" -p "${ACCOUNT_ARGS[@]}" 2>/dev/null || true)"
 if [ "$EXPECTED_PUB" != "$ACTUAL_PUB" ]; then
   echo "✗ Sparkle 서명키 불일치 — 이 키로 서명하면 기존 설치본이 업데이트를 거부합니다."
@@ -197,7 +203,7 @@ fi
 SIG_ATTRS="$("$SIGN_UPDATE" "${ACCOUNT_ARGS[@]}" "$ZIP")"
 SIGNATURE="$("$SIGN_UPDATE" "${ACCOUNT_ARGS[@]}" -p "$ZIP")"
 "$SIGN_UPDATE" "${ACCOUNT_ARGS[@]}" --verify "$ZIP" "$SIGNATURE"
-ZIP_URL="https://github.com/$REPO/releases/download/v$VERSION/oh-my-grid-$VERSION.zip"
+ZIP_URL="https://github.com/$RELEASE_REPO/releases/download/v$VERSION/oh-my-grid-$VERSION.zip"
 PUBDATE="$(date -u "+%a, %d %b %Y %H:%M:%S +0000")"
 
 # 릴리스 노트: CHANGELOG.md 의 "## <버전>" 섹션을 읽어 양쪽(appcast/GitHub)에 보여준다.
@@ -216,7 +222,7 @@ cat > "$APPCAST" <<XML
 <rss version="2.0" xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle" xmlns:dc="http://purl.org/dc/elements/1.1/">
   <channel>
     <title>oh-my-grid</title>
-    <link>https://raw.githubusercontent.com/$REPO/main/appcast.xml</link>
+    <link>https://raw.githubusercontent.com/$RELEASE_REPO/main/appcast.xml</link>
     <description>oh-my-grid 업데이트</description>
     <language>ko</language>
     <item>
@@ -241,26 +247,39 @@ if [ "$PUBLISH" = "1" ]; then
     git add project.yml
     git commit -q -m "release: prepare v$VERSION (build $BUILD)"
   fi
-  SOURCE_COMMIT="$(git rev-parse HEAD)"
   git push
   NOTES_FILE="$DIST/release-notes.md"
   cat > "$NOTES_FILE" <<NOTES
 $NOTES_MD
 
 ---
-설치: [INSTALL.md](https://github.com/$REPO/blob/main/INSTALL.md) 참고. 이미 설치한 사용자는 앱이 자동으로 업데이트합니다.
+`.dmg` 를 열고 **oh-my-grid** 를 `Applications` 폴더로 드래그하세요.
+이미 설치했다면 앱이 자동으로 업데이트합니다.
 NOTES
-  echo "▸ 릴리스 자산 업로드 (DMG + ZIP)"
-  gh release create "$TAG" "$DMG" "$ZIP" --repo "$REPO" --draft \
-    --target "$SOURCE_COMMIT" --title "oh-my-grid $VERSION" --notes-file "$NOTES_FILE"
-  gh release edit "$TAG" --repo "$REPO" --draft=false --latest
+
+  # 배포 저장소 준비(없으면 클론, 있으면 최신화)
+  if [ -d "$RELEASE_CLONE/.git" ]; then
+    git -C "$RELEASE_CLONE" fetch -q origin && git -C "$RELEASE_CLONE" reset -q --hard origin/main
+  else
+    rm -rf "$RELEASE_CLONE"
+    gh repo clone "$RELEASE_REPO" "$RELEASE_CLONE" -- -q
+  fi
+
+  echo "▸ 릴리스 자산 업로드 (DMG + ZIP) → $RELEASE_REPO"
+  gh release create "$TAG" "$DMG" "$ZIP" --repo "$RELEASE_REPO" --draft \
+    --title "oh-my-grid $VERSION" --notes-file "$NOTES_FILE"
+  gh release edit "$TAG" --repo "$RELEASE_REPO" --draft=false --latest
   # Only advertise an update after its public download exists.
   curl --fail --location --head --silent --show-error "$ZIP_URL" >/dev/null
   echo "▸ Sparkle appcast 게시"
-  git add appcast.xml
-  git commit -q -m "release: v$VERSION (appcast 갱신)"
-  git push
-  # 유료 전환(1.9.7 이후)으로 Homebrew 캐스크 배포를 중단했다. DMG는 구매 페이지에서만 배포한다.
+  cp "$APPCAST" "$RELEASE_CLONE/appcast.xml"
+  git -C "$RELEASE_CLONE" add appcast.xml
+  git -C "$RELEASE_CLONE" commit -q -m "release: v$VERSION"
+  git -C "$RELEASE_CLONE" push -q
+  # appcast 가 정말 익명으로 받아지는지 확인한다. 여기서 실패하면 자동 업데이트가 죽는다.
+  curl --fail --location --silent --show-error \
+    "https://raw.githubusercontent.com/$RELEASE_REPO/main/appcast.xml" \
+    | grep -q "$VERSION" || { echo "✗ 공개된 appcast 에서 $VERSION 을 못 찾았습니다"; exit 1; }
   echo "✅ 게시 완료: $TAG"
 else
   echo

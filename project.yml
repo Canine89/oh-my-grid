@@ -14,8 +14,8 @@ packages:
 settings:
   base:
     SWIFT_VERSION: "5.0"            # Swift 5 language mode: AppKit/콜백 코드 안정성 우선
-    MARKETING_VERSION: "1.9.7"
-    CURRENT_PROJECT_VERSION: "29"
+    MARKETING_VERSION: "1.10.0"
+    CURRENT_PROJECT_VERSION: "30"
     SWIFT_STRICT_CONCURRENCY: minimal
     DEAD_CODE_STRIPPING: YES
 
@@ -39,8 +39,8 @@ targets:
         LSMinimumSystemVersion: "$(MACOSX_DEPLOYMENT_TARGET)"
         NSHumanReadableCopyright: "Copyright © 2026 Golden Rabbit"
         # Sparkle 자동 업데이트
-        SUFeedURL: https://raw.githubusercontent.com/Canine89/oh-my-grid/main/appcast.xml
-        SUPublicEDKey: XxOSs5M6eh6sZZU72846xGyexQCnt9X4ylmnEKZNO7s=
+        SUFeedURL: https://raw.githubusercontent.com/Canine89/oh-my-grid-releases/main/appcast.xml
+        SUPublicEDKey: UuhHv8X0aV4LwzgFxdoLnEGrZ0VPI8vosDzMxPNy08g=
         SUEnableAutomaticChecks: true
         SUScheduledCheckInterval: 86400                # 하루 1회 백그라운드 확인
     settings:
