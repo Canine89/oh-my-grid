@@ -6,15 +6,19 @@
 기존 설치본의 Sparkle 자동 업데이트는 의도적으로 끊긴 상태다. 유료 버전은
 재설치로 배포하므로 기존 설치본과의 서명키 호환성을 지킬 필요가 없다.
 
-## 1. 업데이트 경로 재구성 (유료 첫 배포 전 선행)
+## 1. 업데이트 경로 재구성 — ✅ 1.10.0 에서 완료
 
-- [ ] Sparkle EdDSA 키쌍을 `generate_keys` 로 새로 발급
-- [ ] **새 개인키를 `generate_keys -x` 로 백업** — 분실하면 유료 고객에게 업데이트를 영구히 못 보낸다
-- [ ] `project.yml` 의 `SUPublicEDKey` 를 새 공개키로 교체
-- [ ] `SUFeedURL` 을 자체 도메인으로 교체 (현재 비공개가 된 raw.githubusercontent 를 가리켜 404)
-- [ ] appcast.xml 과 업데이트 ZIP 호스팅을 자체 도메인으로 이전
-- [ ] `scripts/release.sh` 의 배포 경로 수정 (현재 GitHub Release 업로드 전제)
-- [ ] Developer ID 인증서는 **그대로 유지** — 서명 주체가 바뀌면 사용자가 접근성 권한을 다시 켜야 한다
+- [x] Sparkle EdDSA 키를 **oh-my-grid 전용 계정**으로 새로 발급
+      (기본 `ed25519` 계정은 다른 앱이 덮어써 기존 키가 소실돼 있었다)
+- [x] 개인키 백업 → `~/oh-my-grid-sparkle-private-key-BACKUP.txt` (안전한 곳으로 옮길 것)
+- [x] `project.yml` 의 `SUPublicEDKey` 교체
+- [x] `SUFeedURL` 을 공개 배포 저장소로 교체
+- [x] **공개 배포 저장소 `Canine89/oh-my-grid-releases` 신설** — appcast + DMG/ZIP 만 공개,
+      소스는 비공개 유지. Sparkle 이 appcast 를 익명으로 받아야 해서 비공개로는 불가능하다.
+- [x] `scripts/release.sh` 를 소스/배포 저장소 분리 구조로 수정
+- [x] Developer ID 인증서는 그대로 유지(서명 주체가 바뀌면 접근성 권한 재설정 필요)
+
+자체 도메인으로 옮기려면 이 피드로 업데이트를 한 번 내보내면 된다(막다른 길 아님).
 
 ## 2. 라이선스 키 검증 구현
 
