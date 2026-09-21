@@ -1,0 +1,199 @@
+-- Hand-authored pixel geometry. Run inside Aseprite; no source-image resizing.
+local out = '/Users/canine89/Downloads/cats-128-dot-v4-clean'
+app.fs.makeAllDirectories(out .. '/png')
+app.fs.makeAllDirectories(out .. '/aseprite')
+app.fs.makeAllDirectories(out .. '/frames')
+app.fs.makeAllDirectories(out .. '/motion')
+local gray = app.pixelColor.rgba(102,102,102,255)
+local ink = app.pixelColor.rgba(8,8,8,255)
+local poses = {
+  {name='정면', dx=0, dy=0},
+  {name='아래', dx=0, dy=4},
+  {name='위', dx=0, dy=-4},
+  {name='오른', dx=4, dy=0},
+  {name='오른아래', dx=3, dy=3, tilt=0.05},
+  {name='오른위', dx=3, dy=-3, tilt=-0.05},
+  {name='졸림0.5', dx=0, dy=0, sleepy=1},
+  {name='졸림1', dx=0, dy=0, sleepy=2},
+  {name='졸림2', dx=0, dy=0, sleepy=3},
+  {name='화남', dx=0, dy=0, angry=true},
+}
+local outline = {
+ {8,27},{9,20},{10,14},{12,10},{16,14},{20,19},
+ {26,17},{38,17},{44,19},{48,14},{52,10},{54,14},
+ {55,20},{56,27},{56,37},{53,44},{48,49},{42,52},
+ {36,54},{28,54},{22,52},{16,49},{11,44},{8,37}
+}
+local directions={
+ {name='right',x=4,y=0},{name='up-right',x=3,y=-3},
+ {name='up',x=0,y=-4},{name='up-left',x=-3,y=-3},
+ {name='left',x=-4,y=0},{name='down-left',x=-3,y=3},
+ {name='down',x=0,y=4},{name='down-right',x=3,y=3},
+}
+local amounts={0,0.25,0.50,0.75,1.08,1.04,1.0}
+for _,d in ipairs(directions) do
+ for i,t in ipairs(amounts) do
+  poses[#poses+1]={name=d.name..'-'..string.format('%02d',i),dx=d.x*t,dy=d.y*t,motion=true}
+ end
+end
+for _,pose in ipairs(poses) do
+ local sprite=Sprite(128,128,ColorMode.RGB)
+ sprite.layers[1].name='얼굴 · 도트 실루엣'
+ local face=Image(128,128,ColorMode.RGB)
+ local details=Image(128,128,ColorMode.RGB)
+ local function pixel(img,x,y,c)
+  local yy=y
+  for py=0,1 do for px=0,1 do
+   local xx=x*2+px; local sy=yy*2+py
+   if xx>=0 and xx<128 and sy>=0 and sy<128 then img:drawPixel(xx,sy,c) end
+  end end
+ end
+ local function rect(img,x,y,w,h,c)
+  for yy=y,y+h-1 do for xx=x,x+w-1 do pixel(img,xx,yy,c) end end
+ end
+ local function line(img,x0,y0,x1,y1,width,c)
+  local dx=math.abs(x1-x0);local sx=x0<x1 and 1 or -1
+  local dy=-math.abs(y1-y0);local sy=y0<y1 and 1 or -1
+  local err=dx+dy
+  while true do
+   rect(img,x0,y0,width,width,c)
+   if x0==x1 and y0==y1 then break end
+   local e=2*err
+   if e>=dy then err=err+dy;x0=x0+sx end
+   if e<=dx then err=err+dx;y0=y0+sy end
+  end
+ end
+ -- Scan-fill the individually authored stepped silhouette.
+ for y=8,55 do for x=7,56 do
+  local inside=false;local j=#outline
+  for i=1,#outline do
+   local a,b=outline[i],outline[j]
+   if ((a[2]>y+0.5)~=(b[2]>y+0.5)) and x+0.5<(b[1]-a[1])*(y+0.5-a[2])/(b[2]-a[2])+a[1] then inside=not inside end
+   j=i
+  end
+  if inside then pixel(face,x,y,gray) end
+ end end
+ for y=0,127 do for x=0,63 do
+  face:drawPixel(127-x,y,face:getPixel(x,y))
+ end end
+ local dx,dy=0,0
+ local function stroke(x,y,x2,y2,w) line(details,x+dx,y+dy,x2+dx,y2+dy,w or 2,ink) end
+ local function eye(x,y)
+  if pose.sleepy==3 then
+   stroke(x-1,y+3,x+1,y+5,2);stroke(x+1,y+5,x+4,y+3,2)
+  elseif pose.sleepy==2 then
+   stroke(x-1,y+2,x+4,y+2,2);stroke(x+1,y+4,x+3,y+4,2)
+  elseif pose.sleepy==1 then
+   stroke(x-1,y+1,x+4,y+1,2);stroke(x,y+3,x+3,y+3,3)
+  else
+   rect(details,x+dx+1,y+dy,3,1,ink)
+   rect(details,x+dx,y+dy+1,5,6,ink)
+   rect(details,x+dx+1,y+dy+7,3,1,ink)
+  end
+ end
+ eye(21,28)
+ -- Front-facing centerline: centered nose and equal mouth branches.
+ rect(details,31,34,1,5,ink)
+ stroke(30,38,27,42,2)
+ -- Author the left cheek; mirror exactly for the neutral face.
+ stroke(13,36,17,37,2);stroke(14,42,18,40,2)
+ if pose.angry then
+  stroke(20,23,26,26,2)
+ end
+ for y=0,127 do for x=0,63 do
+  details:drawPixel(127-x,y,details:getPixel(x,y))
+ end end
+ -- Rebuild the silhouette from its contour, never resample raster pixels.
+ -- Keep each eye, cheek mark and mouth rigid: only their anchors move.
+ local vx,vy=pose.dx/4,pose.dy/4
+ local strength=math.sqrt(vx*vx+vy*vy)
+ if strength>0 then
+  local ux,uy=vx/strength,vy/strength
+  local along=1+0.105*strength
+  local across=1-0.025*strength
+  local anchorX,anchorY=31.5-ux*12,32-uy*10
+  local function transform(x,y)
+   local rx,ry=x-anchorX,y-anchorY
+   local a=(rx*ux+ry*uy)*along
+   local b=(-rx*uy+ry*ux)*across
+   return anchorX+a*ux-b*uy,anchorY+a*uy+b*ux
+  end
+  local contour={}
+  for i,p in ipairs(outline) do
+   local x,y=transform(p[1],p[2]);contour[i]={x,y}
+  end
+  face=Image(128,128,ColorMode.RGB)
+  for y=0,63 do
+   local intersections={}
+   local j=#contour
+   for i,a in ipairs(contour) do
+    local b=contour[j]
+    if (a[2]>y+0.5)~=(b[2]>y+0.5) then
+     intersections[#intersections+1]=a[1]+(y+0.5-a[2])*(b[1]-a[1])/(b[2]-a[2])
+    end
+    j=i
+   end
+   table.sort(intersections)
+   for i=1,#intersections-1,2 do
+    local left=math.ceil(intersections[i]-0.5)
+    local right=math.ceil(intersections[i+1]-0.5)-1
+    for x=math.max(0,left),math.min(63,right) do pixel(face,x,y,gray) end
+   end
+  end
+  local visited={};local moved=Image(128,128,ColorMode.RGB)
+  local function occupied(x,y)
+   return x>=0 and x<64 and y>=0 and y<64 and app.pixelColor.rgbaA(details:getPixel(x*2,y*2))>0
+  end
+  for y=0,63 do for x=0,63 do
+   local key=y*64+x
+   if not visited[key] and occupied(x,y) then
+    local points={{x,y}};visited[key]=true;local head=1;local sumX,sumY=0,0
+    while head<=#points do
+     local p=points[head];head=head+1;sumX=sumX+p[1];sumY=sumY+p[2]
+     for oy=-1,1 do for ox=-1,1 do
+      local nx,ny=p[1]+ox,p[2]+oy;local nk=ny*64+nx
+      if not visited[nk] and occupied(nx,ny) then visited[nk]=true;points[#points+1]={nx,ny} end
+     end end
+    end
+    local cx,cy=sumX/#points,sumY/#points
+    local tx,ty=transform(cx,cy)
+    -- Cheek marks follow skin, eyes/mouth also turn toward the cursor.
+    local gaze=(cx<20 or cx>43) and 0.25 or 0.75
+    local shiftX=math.floor(tx-cx+pose.dx*gaze+0.5)
+    local shiftY=math.floor(ty-cy+pose.dy*gaze+0.5)
+    for _,p in ipairs(points) do pixel(moved,p[1]+shiftX,p[2]+shiftY,ink) end
+   end
+  end end
+  details=moved
+ end
+ sprite.cels[1].image=face
+ local layer=sprite:newLayer();layer.name='눈 · 입 · 표정'
+ sprite:newCel(layer,1,details,Point(0,0))
+ if pose.motion then
+  sprite:saveAs(out..'/frames/'..pose.name..'.aseprite')
+ else
+  sprite:saveAs(out..'/aseprite/'..pose.name..'-dot.aseprite')
+  sprite:saveCopyAs(out..'/png/'..pose.name..'-dot.png')
+ end
+ sprite:close()
+end
+-- Each sequence contains neutral -> anticipation/stretch -> settled gaze.
+for _,d in ipairs(directions) do
+ local timeline=Sprite{fromFile=out..'/frames/'..d.name..'-01.aseprite'}
+ local durations={0.22,0.045,0.045,0.045,0.065,0.065,0.40}
+ timeline.frames[1].duration=durations[1]
+ for i=2,#amounts do
+  local source=Sprite{fromFile=out..'/frames/'..d.name..'-'..string.format('%02d',i)..'.aseprite'}
+  local frame=timeline:newEmptyFrame()
+  frame.duration=durations[i]
+  for li,layer in ipairs(source.layers) do
+   local cel=layer:cel(1)
+   if cel then timeline:newCel(timeline.layers[li],frame,cel.image,cel.position) end
+  end
+  source:close()
+ end
+ local tag=timeline:newTag(1,7);tag.name='center-to-'..d.name
+ timeline:saveAs(out..'/motion/'..d.name..'.aseprite')
+ timeline:close()
+end
+print('Saved 10 poses, 56 transition frames and 8 layered Aseprite motion sequences.')

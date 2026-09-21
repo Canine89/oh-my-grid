@@ -10,6 +10,9 @@ final class MenuBarController: NSObject, NSMenuDelegate {
     private var updateItem: NSMenuItem?
     private var resizeItem: NSMenuItem?
     private var snapItem: NSMenuItem?
+    #if DEBUG
+    private var catPreview: CatPreviewWindowController?
+    #endif
 
     override init() {
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
@@ -57,6 +60,10 @@ final class MenuBarController: NSObject, NSMenuDelegate {
 
         addItem(to: menu, title: String(localized: "Settings…"), action: #selector(openPreferences), key: ",")
         addItem(to: menu, title: String(localized: "Getting Started…"), action: #selector(openOnboarding))
+
+        #if DEBUG
+        addItem(to: menu, title: "Cat Vector Preview", action: #selector(openCatPreview))
+        #endif
 
         // Sparkle 업데이트 확인.
         let updateItem = NSMenuItem(title: String(localized: "Check for Updates…"),
@@ -170,6 +177,13 @@ final class MenuBarController: NSObject, NSMenuDelegate {
     @objc private func openOnboarding() {
         OnboardingWindowController.shared.show()
     }
+
+    #if DEBUG
+    @objc private func openCatPreview() {
+        if catPreview == nil { catPreview = .shared }
+        catPreview?.show()
+    }
+    #endif
 
     @objc private func openAccessibility() {
         AccessibilityPermission.requestAndOpenSettings()

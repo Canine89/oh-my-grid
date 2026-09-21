@@ -1,0 +1,4 @@
+interface:
+  display_name: "Aseprite 도트 캐릭터"
+  short_description: "독립적인 눈 추적과 부드러운 모찌 움직임을 갖춘 Aseprite 도트 제작"
+  default_prompt: "$aseprite-pixel-character 스킬로 눈이 적극적으로 마우스를 쫓고 얼굴이 부드럽게 뒤따르는 도트 캐릭터를 그려줘."

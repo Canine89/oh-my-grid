@@ -110,6 +110,8 @@ final class GridSessionController {
         win.gridView.rebuildGrid()
         win.gridView.selection = currentSelectionRect()
         win.gridView.label = gridSelectionLabel()
+        win.gridView.startCat()          // 사용 영역 중앙에 앉아 커서를 바라본다(그리드 모드 전용).
+        win.gridView.trackCat(cgPoint: point)
         overlay = win // Shown only after hit-testing, so our own overlay cannot become the target.
 
         isArmed = true
@@ -138,6 +140,7 @@ final class GridSessionController {
                                       rows: Settings.shared.rows)
         overlay?.gridView.selection = currentSelectionRect()
         overlay?.gridView.label = gridSelectionLabel()
+        overlay?.gridView.trackCat(cgPoint: point)
         startWatchdog()   // 입력이 있으면 워치독 리셋
     }
 
@@ -372,6 +375,7 @@ final class GridSessionController {
     private func teardownOverlay() {
         watchdog?.invalidate()
         watchdog = nil
+        overlay?.gridView.stopCat()   // 졸음 타이머를 먼저 내린다(오버레이가 사라진 뒤 돌면 안 됨).
         overlay?.fadeOut()   // 완료 후 스스로 orderOut — 참조는 지금 놓아도 된다.
         overlay = nil
         displayBounds = .zero

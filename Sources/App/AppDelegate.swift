@@ -9,7 +9,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         setupMainMenu()
+        #if DEBUG
+        if ProcessInfo.processInfo.environment["OH_MY_GRID_CAT_PREVIEW_ONLY"] == "1" {
+            CatCompanion.loadSpritesIfNeeded()
+            CatPreviewWindowController.shared.show()
+            return
+        }
+        #endif
         menuBar = MenuBarController()
+        // Decode the cat atlas at startup, never in the input event callback.
+        CatCompanion.loadSpritesIfNeeded()
         NotificationCenter.default.addObserver(forName: .appLanguageChanged, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.setupMainMenu() }
         }
@@ -58,6 +67,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if !Settings.shared.onboardingCompleted {
             OnboardingWindowController.shared.show()
         }
+
+        #if DEBUG
+        if ProcessInfo.processInfo.environment["OH_MY_GRID_CAT_PREVIEW"] == "1" {
+            CatPreviewWindowController.shared.show()
+        }
+        #endif
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {

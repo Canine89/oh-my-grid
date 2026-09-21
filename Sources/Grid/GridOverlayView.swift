@@ -36,7 +36,10 @@ final class GridOverlayView: NSView {
 
     /// true이면 디밍·그리드 선을 그리지 않고 `selection` 하이라이트만 표시(가장자리 스냅 미리보기용).
     var previewOnly = false {
-        didSet { rebuildGrid() }
+        didSet {
+            if previewOnly { stopCat() }
+            rebuildGrid()
+        }
     }
 
     // MARK: 레이어
@@ -46,6 +49,12 @@ final class GridOverlayView: NSView {
     private let dotLayer = CAShapeLayer()
     private let selectionLayer = CALayer()
     private let labelLayer = CALayer()
+
+    /// 그리드 중앙에 앉아 커서를 바라보는 고양이. 선택 블록·라벨보다 **아래**에 깔아
+    /// 실제 배치 UI를 가리지 않게 한다.
+    let cat = CatCompanion()
+    private var catCursorTimer: Timer?
+    private var lastCatCursor: CGPoint?
 
     private var labelSize: CGSize = .zero
 
@@ -96,11 +105,17 @@ final class GridOverlayView: NSView {
         root.addSublayer(dimLayer)
         root.addSublayer(lineLayer)
         root.addSublayer(dotLayer)
+        root.addSublayer(cat.layer)
         root.addSublayer(selectionLayer)
         root.addSublayer(labelLayer)
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if window == nil { stopCat() }
+    }
 
     override func viewDidChangeBackingProperties() {
         super.viewDidChangeBackingProperties()
@@ -109,6 +124,7 @@ final class GridOverlayView: NSView {
         lineLayer.contentsScale = scale
         dotLayer.contentsScale = scale
         labelLayer.contentsScale = scale
+        cat.layer.contentsScale = scale
         renderLabel()
     }
 
@@ -179,6 +195,48 @@ final class GridOverlayView: NSView {
         dotLayer.path = dots
     }
 
+    // MARK: 고양이
+
+    /// 사용 영역 중앙에 고양이를 앉힌다. `displayBounds`가 정해지고 프레임이 잡힌 뒤 호출할 것.
+    func startCat() {
+        stopCat()
+        guard !previewOnly else { return }
+        let center = localPoint(fromCG: CGPoint(x: displayBounds.midX, y: displayBounds.midY))
+        cat.start(center: center, contentsScale: window?.backingScaleFactor ?? 2)
+        // Only the active grid polls the cursor. This also covers ordinary mouse
+        // movement without widening/reinstalling the global input event tap.
+        let timer = Timer(timeInterval: 1.0 / 60, repeats: true) { [weak self] _ in
+            Task { @MainActor in self?.pollCatCursor() }
+        }
+        catCursorTimer = timer
+        RunLoop.main.add(timer, forMode: .common)
+        pollCatCursor()
+    }
+
+    func stopCat() {
+        catCursorTimer?.invalidate()
+        catCursorTimer = nil
+        lastCatCursor = nil
+        cat.stop()
+    }
+
+    private func pollCatCursor() {
+        guard catCursorTimer != nil, let window, !cat.layer.isHidden else { return }
+        let point = convert(window.convertPoint(fromScreen: NSEvent.mouseLocation), from: nil)
+        updateCatCursor(point)
+    }
+
+    private func updateCatCursor(_ point: CGPoint) {
+        guard point != lastCatCursor else { return } // A still pointer must allow sleep.
+        lastCatCursor = point
+        cat.track(cursor: point)
+    }
+
+    /// 커서(CG 전역)를 고양이에게 전달. 이벤트 탭 경로에서 매 이동마다 불린다.
+    func trackCat(cgPoint: CGPoint) {
+        updateCatCursor(localPoint(fromCG: cgPoint))
+    }
+
     // MARK: 선택 블록 + 라벨
 
     private func layoutSelection(animated: Bool, onlyLabelSize: Bool = false) {
@@ -247,6 +305,11 @@ final class GridOverlayView: NSView {
     // MARK: 좌표 변환 / 애니메이션
 
     /// CG 전역(top-left) → 뷰-로컬(bottom-left).
+    /// CG 전역(top-left) 점 → 뷰-로컬(bottom-left).
+    private func localPoint(fromCG point: CGPoint) -> CGPoint {
+        CGPoint(x: point.x - cgOrigin.x, y: bounds.height - (point.y - cgOrigin.y))
+    }
+
     private func localRect(fromCG rect: CGRect) -> CGRect {
         let topLeftY = rect.minY - cgOrigin.y
         return CGRect(x: rect.minX - cgOrigin.x,
