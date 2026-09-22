@@ -290,9 +290,17 @@ NOTES
   git -C "$RELEASE_CLONE" commit -q -m "release: v$VERSION"
   git -C "$RELEASE_CLONE" push -q
   # appcast 가 정말 익명으로 받아지는지 확인한다. 여기서 실패하면 자동 업데이트가 죽는다.
-  curl --fail --location --silent --show-error \
-    "https://raw.githubusercontent.com/$RELEASE_REPO/main/appcast.xml" \
-    | grep -q "$VERSION" || { echo "✗ 공개된 appcast 에서 $VERSION 을 못 찾았습니다"; exit 1; }
+  # raw.githubusercontent 는 최대 5분(max-age=300) 캐시하므로 푸시 직후에는 이전 판이 보인다 → 최대 6분 재시도.
+  APPCAST_URL="https://raw.githubusercontent.com/$RELEASE_REPO/main/appcast.xml"
+  for attempt in $(seq 1 24); do
+    if curl --fail --location --silent --show-error "$APPCAST_URL" \
+        | grep -q "<sparkle:shortVersionString>$VERSION<"; then
+      break
+    fi
+    [ "$attempt" = 24 ] && { echo "✗ 공개된 appcast 에서 $VERSION 을 못 찾았습니다"; exit 1; }
+    echo "  appcast 캐시 갱신 대기… ($attempt/24)"
+    sleep 15
+  done
   echo "✅ 게시 완료: $TAG"
 else
   echo
