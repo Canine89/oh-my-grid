@@ -27,6 +27,8 @@ targets:
     sources:
       - path: Sources
       - path: Resources
+      - path: PRIVACY.md          # 설정 → 정보 → 개인정보 처리방침(앱 안에서 표시)
+        buildPhase: resources
     dependencies:
       - package: Sparkle
     info:

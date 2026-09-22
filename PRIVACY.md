@@ -1,6 +1,6 @@
 # oh-my-grid 개인정보 처리방침 (Privacy Policy)
 
-최종 수정 / Effective date: 2026-09-05
+최종 수정 / Effective date: 2026-09-23
 
 ## 요약 (한국어)
 
@@ -11,7 +11,7 @@ oh-my-grid는 **어떤 개인정보도 수집하지 않습니다.**
 - **손쉬운 사용(접근성) 권한** — macOS 접근성 권한은 사용자가 실행한 창 이동·크기 조절에만 사용됩니다. 창의 내용은 읽지 않으며, 권한은 시스템 설정에서 언제든 철회할 수 있습니다.
 - **자동 업데이트** — Sparkle을 통해 GitHub의 업데이트 정보를 확인하고 업데이트 파일을 내려받습니다. 설정이나 창 내용은 전송하지 않습니다. 연결 과정에서 배포 서버는 IP 주소 등 일반적인 네트워크 요청 정보를 받습니다.
 
-문의: hgpark@goldenrabbit.co.kr 또는 https://github.com/Canine89/oh-my-grid/issues
+문의: hgpark@goldenrabbit.co.kr
 
 ---
 
@@ -44,9 +44,8 @@ oh-my-grid is not directed to children and does not collect personal information
 
 ### Changes to this policy
 
-If this policy changes, the updated version will be posted in this repository with a new effective date.
+If this policy changes, the updated version will be included in the app with a new effective date.
 
 ### Contact
 
-For questions or support, email hgpark@goldenrabbit.co.kr or open an issue at:
-https://github.com/Canine89/oh-my-grid/issues
+For questions or support, email hgpark@goldenrabbit.co.kr.

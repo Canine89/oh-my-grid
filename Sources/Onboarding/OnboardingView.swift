@@ -388,7 +388,7 @@ private struct FinishPage: View {
                     ForEach(OnboardingModel.GridPreset.allCases) { p in
                         Text(p.label).tag(Optional(p))
                     }
-                    if model.gridPreset == nil {
+                    if model.showsCurrentGridOption {
                         Text("Current (\(model.currentGridLabel))").tag(Optional<OnboardingModel.GridPreset>.none)
                     }
                 }

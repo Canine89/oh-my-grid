@@ -35,6 +35,49 @@ enum ScreenGeometry {
         return (main.displayID, CGDisplayBounds(main.displayID))
     }
 
+    /// 연결된 모든 디스플레이(CG 전역 bounds).
+    static func allDisplays() -> [(id: CGDirectDisplayID, bounds: CGRect)] {
+        NSScreen.screens.map { ($0.displayID, CGDisplayBounds($0.displayID)) }
+    }
+
+    /// 창이 속한 디스플레이: 중심을 포함하는 화면, 없으면 창과 가장 많이 겹치는 화면.
+    /// 중심이 화면 밖(아래로 늘어진 창 등)일 때 `NSScreen.main`(활성 화면)으로 보내면
+    /// 전혀 다른 모니터로 옮겨질 수 있다.
+    static func display(forWindow frame: CGRect,
+                        among displays: [(id: CGDirectDisplayID, bounds: CGRect)])
+        -> (id: CGDirectDisplayID, bounds: CGRect)? {
+        let center = CGPoint(x: frame.midX, y: frame.midY)
+        if let hit = displays.first(where: { $0.bounds.contains(center) }) { return hit }
+        var best: (display: (id: CGDirectDisplayID, bounds: CGRect), area: CGFloat)?
+        for display in displays {
+            let overlap = display.bounds.intersection(frame)
+            guard !overlap.isNull else { continue }
+            let area = overlap.width * overlap.height
+            if area > (best?.area ?? 0) { best = (display, area) }
+        }
+        return best?.display
+    }
+
+    static func display(forWindow frame: CGRect) -> (id: CGDirectDisplayID, bounds: CGRect)? {
+        display(forWindow: frame, among: allDisplays())
+            ?? displayContaining(cgPoint: CGPoint(x: frame.midX, y: frame.midY))
+    }
+
+    /// 드래그 중인 창이 **이동**했는지. 위·왼쪽 테두리 리사이즈도 origin 을 움직이므로 제외한다
+    /// (테두리 리사이즈가 가장자리 스냅으로 오인되지 않게).
+    static func isWindowMove(from initial: CGRect, to current: CGRect, minimumDistance: CGFloat) -> Bool {
+        guard !isBorderResize(from: initial, to: current) else { return false }
+        return hypot(current.minX - initial.minX, current.minY - initial.minY) >= minimumDistance
+    }
+
+    /// 위·왼쪽 테두리(또는 그 모서리)로 크기를 바꾸는 중인지: 크기가 바뀌었고 **반대쪽 가장자리는 제자리**.
+    /// 타일된 창을 끌면 macOS 가 원래 크기로 되돌리는데, 그때는 양쪽 가장자리가 함께 움직이므로 이동이다.
+    static func isBorderResize(from initial: CGRect, to current: CGRect) -> Bool {
+        let leftBorder = abs(current.width - initial.width) > 2 && abs(current.maxX - initial.maxX) <= 2
+        let topBorder = abs(current.height - initial.height) > 2 && abs(current.maxY - initial.maxY) <= 2
+        return leftBorder || topBorder
+    }
+
     /// CG 전역(top-left) 점이 속한 셀 인덱스.
     static func cell(at point: CGPoint, bounds: CGRect, cols: Int, rows: Int) -> Cell {
         let cellW = bounds.width / CGFloat(cols)
@@ -78,11 +121,25 @@ enum ScreenGeometry {
 
     /// CG 전역(top-left) 점이 디스플레이 가장자리 밴드(`threshold` 폭) 안에 있으면 해당 존을 반환.
     /// 코너 중첩 시 위/아래(수평 가장자리)를 좌/우보다 먼저 매칭한다.
-    static func edgeZone(at point: CGPoint, bounds: CGRect, threshold: CGFloat) -> EdgeZone? {
-        if point.y <= bounds.minY + threshold { return .top }
-        if point.y >= bounds.maxY - threshold { return .bottom }
-        if point.x <= bounds.minX + threshold { return .left }
-        if point.x >= bounds.maxX - threshold { return .right }
+    /// 다른 디스플레이와 맞닿은 가장자리는 창을 옆 화면으로 옮기는 통로라 존으로 쓰지 않는다
+    /// (`neighbors`는 다른 디스플레이들의 bounds).
+    static func edgeZone(at point: CGPoint, bounds: CGRect, threshold: CGFloat,
+                         neighbors: [CGRect] = []) -> EdgeZone? {
+        func shared(_ zone: EdgeZone) -> Bool {
+            neighbors.contains { n in
+                guard n != bounds else { return false }
+                switch zone {
+                case .top:    return abs(n.maxY - bounds.minY) <= 1 && point.x >= n.minX && point.x < n.maxX
+                case .bottom: return abs(n.minY - bounds.maxY) <= 1 && point.x >= n.minX && point.x < n.maxX
+                case .left:   return abs(n.maxX - bounds.minX) <= 1 && point.y >= n.minY && point.y < n.maxY
+                case .right:  return abs(n.minX - bounds.maxX) <= 1 && point.y >= n.minY && point.y < n.maxY
+                }
+            }
+        }
+        if point.y <= bounds.minY + threshold, !shared(.top) { return .top }
+        if point.y >= bounds.maxY - threshold, !shared(.bottom) { return .bottom }
+        if point.x <= bounds.minX + threshold, !shared(.left) { return .left }
+        if point.x >= bounds.maxX - threshold, !shared(.right) { return .right }
         return nil
     }
 
@@ -133,6 +190,17 @@ enum ScreenGeometry {
         isValidWindowRect(actual) && isValidWindowRect(target) &&
         abs(actual.minX - target.minX) <= tolerance && abs(actual.minY - target.minY) <= tolerance &&
         abs(actual.width - target.width) <= tolerance && abs(actual.height - target.height) <= tolerance
+    }
+
+    /// 크기를 자기 단위(터미널의 글자 격자 등)로만 맞추는 창: 위치는 목표와 같고, 크기는 목표보다
+    /// 크지 않으면서 부족분이 한 단위(`maxShortfall`) 미만이면 목표대로 배치된 것으로 본다.
+    static func matchesWithinSizeIncrements(_ actual: CGRect, target: CGRect, tolerance: CGFloat = 2,
+                                            maxShortfall: CGFloat = 40) -> Bool {
+        guard isValidWindowRect(actual), isValidWindowRect(target),
+              abs(actual.minX - target.minX) <= tolerance, abs(actual.minY - target.minY) <= tolerance else { return false }
+        let dw = target.width - actual.width
+        let dh = target.height - actual.height
+        return dw >= -tolerance && dw < maxShortfall && dh >= -tolerance && dh < maxShortfall
     }
 
     /// CG 전역(top-left) 사각형 → AppKit 전역(bottom-left) 사각형. 오버레이 윈도우 배치용.

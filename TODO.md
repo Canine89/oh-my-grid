@@ -32,10 +32,12 @@
 
 ## 3. 앱 내 링크 교체
 
-`Sources/Settings/SettingsView.swift:492-495` 의 링크 3개가 저장소 비공개로 404다.
+1.11.0 에서 404 링크는 임시로 정리했다: GitHub 링크 제거, 개인정보 처리방침은 앱에 포함한
+`PRIVACY.md` 를 설정 → 정보에서 표시, 변경 이력은 공개 배포 저장소의 릴리스 목록(`Brand.releaseNotesURL`).
+`scripts/verify-release.py` 가 비공개 소스 저장소로 가는 링크를 막는다.
 
-- [ ] GitHub → 제품 페이지
-- [ ] Privacy Policy → 사이트 게시본
+- [ ] 제품 페이지 링크 추가
+- [ ] Privacy Policy → 사이트 게시본(앱 내 사본과 함께 유지할지 결정)
 - [ ] Changelog → 사이트 게시본
 
 ## 4. 고객용 문서 사이트 게시

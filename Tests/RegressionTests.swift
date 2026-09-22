@@ -278,6 +278,180 @@ struct RegressionTests {
         expect(CatCompanion.annoyReleaseRadius <= CatCompanion.headRadius, "해제 반경이 머리를 넘지 않음")
         expect(CatCompanion.centerDeadZone < CatCompanion.annoyRadius, "데드존이 짜증 반경보다 좁아야 함")
 
+        var paw = PawCursorAnimation(durations: [0.06, 0.12, 0.12, 0.18])
+        expect(paw.frame(at: 0, moved: false, reduceMotion: false) == 0, "paw rests open")
+        expect(paw.startedAt == nil, "stationary paw does not run a cycle")
+        expect(paw.frame(at: 1, moved: true, reduceMotion: false) == 0, "movement starts open")
+        expect(paw.frame(at: 1.08, moved: true, reduceMotion: false) == 1, "further motion does not restart grip")
+        expect(paw.frame(at: 1.20, moved: false, reduceMotion: false) == 2, "release continues after pointer stops")
+        expect(paw.frame(at: 1.55, moved: false, reduceMotion: false) == 0 && paw.startedAt == nil,
+               "completed paw cycle settles open")
+        _ = paw.frame(at: 2, moved: true, reduceMotion: false)
+        _ = paw.frame(at: 2.50, moved: true, reduceMotion: false)
+        expect(paw.startedAt == 2.50, "continuous movement starts next cycle without a backlog")
+        expect(paw.frame(at: 2.58, moved: true, reduceMotion: true) == 0 && paw.startedAt == nil,
+               "reduce motion restores static open paw")
+        _ = paw.frame(at: 3, moved: true, reduceMotion: false)
+        paw.reset()
+        expect(paw.frame(at: 3.2, moved: false, reduceMotion: false) == 0 && paw.startedAt == nil,
+               "cancelled session has no leftover animation")
+
+        // 탭이 꺼진 사이 up 을 놓쳤으면 새 down 이 그 버튼의 남은 소비 상태를 지운다.
+        var stale = ConsumedMouseButtons()
+        stale.recordDown(.left)
+        stale.noteNewDown(.leftMouseDown)
+        expect(!stale.shouldConsume(.leftMouseDragged) && !stale.shouldConsume(.leftMouseUp),
+               "new click after a lost up reaches the app as a full pair")
+        stale.recordDown(.right)
+        stale.noteNewDown(.leftMouseDown)
+        expect(stale.shouldConsume(.rightMouseUp), "other button's consumed pair survives")
+
+        // 위·왼쪽 테두리 리사이즈는 origin 이 움직여도 창 이동이 아니다.
+        let dragged = CGRect(x: 300, y: 300, width: 800, height: 600)
+        expect(ScreenGeometry.isWindowMove(from: dragged, to: dragged.offsetBy(dx: 40, dy: -262), minimumDistance: 8),
+               "title-bar drag is a move")
+        expect(!ScreenGeometry.isWindowMove(from: dragged, to: CGRect(x: 300, y: 38, width: 800, height: 862), minimumDistance: 8),
+               "top-border resize is not a move")
+        expect(!ScreenGeometry.isWindowMove(from: dragged, to: CGRect(x: 0, y: 300, width: 1100, height: 600), minimumDistance: 8),
+               "left-border resize is not a move")
+        expect(!ScreenGeometry.isWindowMove(from: dragged, to: dragged.offsetBy(dx: 3, dy: 3), minimumDistance: 8),
+               "tiny shift is not a move")
+        expect(!ScreenGeometry.isWindowMove(from: dragged, to: CGRect(x: 250, y: 250, width: 850, height: 650), minimumDistance: 8),
+               "top-left corner resize is not a move")
+        expect(ScreenGeometry.isWindowMove(from: CGRect(x: 0, y: 25, width: 1512, height: 957),
+                                           to: CGRect(x: 400, y: 60, width: 800, height: 600), minimumDistance: 8),
+               "dragging a tiled window that macOS restores to its old size is a move")
+
+        // 두 디스플레이가 맞닿은 가장자리는 옆 화면으로 가는 통로 — 스냅 존이 아니다.
+        let laptop = CGRect(x: 0, y: 0, width: 1512, height: 982)
+        let external = CGRect(x: 1512, y: -458, width: 2560, height: 1440)
+        let displays = [laptop, external]
+        expect(ScreenGeometry.edgeZone(at: CGPoint(x: 1508, y: 500), bounds: laptop, threshold: 12, neighbors: displays) == nil,
+               "shared right edge is not a snap zone")
+        expect(ScreenGeometry.edgeZone(at: CGPoint(x: 1516, y: 500), bounds: external, threshold: 12, neighbors: displays) == nil,
+               "shared left edge is not a snap zone")
+        expect(ScreenGeometry.edgeZone(at: CGPoint(x: 1516, y: -300), bounds: external, threshold: 12, neighbors: displays) == .left,
+               "left edge above the laptop still snaps")
+        expect(ScreenGeometry.edgeZone(at: CGPoint(x: 4, y: 500), bounds: laptop, threshold: 12, neighbors: displays) == .left,
+               "outer edge still snaps")
+        expect(ScreenGeometry.edgeZone(at: CGPoint(x: 700, y: 4), bounds: laptop, threshold: 12, neighbors: displays) == .top,
+               "top edge without a display above maximizes")
+        let stacked = [laptop, CGRect(x: 0, y: -1080, width: 1920, height: 1080)]
+        expect(ScreenGeometry.edgeZone(at: CGPoint(x: 700, y: 4), bounds: laptop, threshold: 12, neighbors: stacked) == nil,
+               "top edge under a stacked display is a passage")
+        expect(ScreenGeometry.edgeZone(at: CGPoint(x: 700, y: 4), bounds: laptop, threshold: 12) == .top,
+               "single display keeps every edge")
+
+        // 중심이 화면 밖인 창은 가장 많이 겹치는 디스플레이에 붙인다(NSScreen.main 이 아니라).
+        let pair: [(id: CGDirectDisplayID, bounds: CGRect)] = [(1, laptop), (2, external)]
+        expect(ScreenGeometry.display(forWindow: CGRect(x: 1600, y: 700, width: 1200, height: 900), among: pair)?.id == 2,
+               "window hanging below the external stays on the external")
+        expect(ScreenGeometry.display(forWindow: CGRect(x: 100, y: 100, width: 400, height: 300), among: pair)?.id == 1,
+               "center display wins")
+        expect(ScreenGeometry.display(forWindow: CGRect(x: 9000, y: 9000, width: 10, height: 10), among: pair) == nil,
+               "window on no display falls back to the caller")
+
+        // 글자 격자 단위로 크기를 맞추는 앱(터미널)은 한 칸 이내로 작아도 성공이다.
+        let cellTarget = CGRect(x: 0, y: 25, width: 756, height: 957)
+        expect(ScreenGeometry.matchesWithinSizeIncrements(CGRect(x: 0, y: 25, width: 749, height: 945), target: cellTarget),
+               "terminal size increments accepted")
+        expect(!ScreenGeometry.matchesWithinSizeIncrements(CGRect(x: 0, y: 25, width: 500, height: 945), target: cellTarget),
+               "large shortfall is still constrained")
+        expect(!ScreenGeometry.matchesWithinSizeIncrements(CGRect(x: 0, y: 25, width: 900, height: 957), target: cellTarget),
+               "larger than target (minimum size) is still constrained")
+        expect(!ScreenGeometry.matchesWithinSizeIncrements(CGRect(x: 60, y: 25, width: 749, height: 945), target: cellTarget),
+               "wrong position is still constrained")
+
+        // ⌥·⇧ 만 쓴 조합은 다른 앱의 문자 입력이라 전역 단축키로 쓸 수 없다.
+        expect(!Hotkey(keyCode: 37, mods: [.option]).isValid, "⌥L (@ on German) rejected")
+        expect(!Hotkey(keyCode: 14, mods: [.option, .shift]).isValid, "⌥⇧E rejected")
+        expect(Hotkey(keyCode: 37, mods: [.control, .option]).isValid, "⌃⌥L accepted")
+        expect(Hotkey(keyCode: 37, mods: [.command, .option]).isValid, "⌘⌥L accepted")
+        expect(SnapAction.allCases.allSatisfy { $0.defaultHotkey.isValid } && Hotkey.default.isValid, "defaults stay valid")
+        expect(!Hotkey.default.displayString.isEmpty, "shortcut label")
+        defaults.set(try! JSONEncoder().encode(["leftHalf": Hotkey(keyCode: 37, mods: [.option])]), forKey: "snapHotkeys")
+        let reloaded = Settings(defaults: defaults)
+        expect(reloaded.snapHotkey(for: .leftHalf) == SnapAction.leftHalf.defaultHotkey, "stored option-only shortcut falls back")
+        reloaded.snapHotkeys = [.leftHalf: Hotkey(keyCode: 37, mods: [.control, .command])]
+        expect(reloaded.snapHotkey(for: .leftHalf) == Hotkey(keyCode: 37, mods: [.control, .command]), "cache refreshed on write")
+        defaults.set(37, forKey: "gridHotkeyKeyCode")
+        defaults.set(HotkeyModifiers.option.rawValue, forKey: "gridHotkeyMods")
+        expect(reloaded.gridHotkey == .default, "stored option-only grid shortcut falls back")
+
+        // 저장 전(무효) 프리셋 편집은 다른 설정 변경·앱 재활성화로 다시 읽어도 사라지지 않는다.
+        let draft = [CustomPreset(name: "Draft", width: 20000, height: 600)]
+        store.customPresets = draft
+        store.reload(includeSystemStatus: false)
+        expect(store.customPresets == draft, "invalid draft survives reload")
+        store.hotkeyError = "old"
+        store.languageDidChange()
+        expect(store.hotkeyError.isEmpty && store.customPresets == draft, "language change clears stale errors only")
+        store.customPresets = [CustomPreset(name: "Saved", width: 900, height: 600)]
+        store.reload(includeSystemStatus: false)
+        expect(store.customPresets.map(\.name) == ["Saved"], "valid list reloads from storage")
+
+        // 가이드를 연 뒤 설정 창에서 바꾼 값을 "시작하기"가 되돌리지 않는다.
+        settings.columns = 6
+        settings.rows = 4
+        settings.edgeSnapEnabled = true
+        let onboarding = OnboardingModel(settings: settings)
+        settings.columns = 8
+        settings.rows = 5
+        settings.edgeSnapEnabled = false
+        expect(onboarding.applyFinishChoices(), "onboarding finishes")
+        expect(settings.columns == 8 && settings.rows == 5 && !settings.edgeSnapEnabled,
+               "untouched onboarding choices keep newer settings")
+        let custom = OnboardingModel(settings: settings)
+        expect(custom.showsCurrentGridOption && custom.gridPreset == nil, "custom grid offers Current")
+        custom.gridPreset = .twoByTwo
+        expect(custom.showsCurrentGridOption, "Current stays selectable after trying a preset")
+        custom.edgeSnap = true
+        expect(custom.applyFinishChoices(), "onboarding finishes with changes")
+        expect(settings.columns == 2 && settings.rows == 2 && settings.edgeSnapEnabled, "explicit onboarding choices apply")
+
+        // 개인정보 처리방침은 앱 안에서 보여 준다(소스 저장소는 비공개라 외부 링크는 404).
+        let privacyText = try! String(contentsOfFile: "PRIVACY.md", encoding: .utf8)
+        let privacy = PrivacyPolicyView.blocks(fromMarkdown: privacyText)
+        expect(privacy.first.map { if case .title = $0 { true } else { false } } == true, "privacy title parsed")
+        expect(privacy.contains(.rule) && privacy.contains { if case .bullet = $0 { true } else { false } },
+               "privacy sections and bullets parsed")
+        expect(!privacyText.contains("github.com/Canine89/oh-my-grid/"), "no links into the private repository")
+        expect(!Brand.releaseNotesURL.absoluteString.contains("Canine89/oh-my-grid/"), "release notes use the public repository")
+
+        // 도트 아트 atlas 는 2×2 블록 단위라 절반 해상도로 손실 없이 줄어든다.
+        func pngImage(_ path: String) -> CGImage {
+            let source = CGImageSourceCreateWithURL(URL(fileURLWithPath: path) as CFURL, nil)!
+            return CGImageSourceCreateImageAtIndex(source, 0, nil)!
+        }
+        let atlasImage = pngImage("Resources/CatMotion/CatTransitions.png")
+        let compact = CatTransitionLibrary.compactAtlas(atlasImage)
+        expect(compact?.scale == 2 && compact?.image.width == atlasImage.width / 2, "cat atlas stored at half resolution")
+        let space = atlasImage.colorSpace!
+        let fullPixels = CatTransitionLibrary.rgbaPixels(of: atlasImage, space: space)!
+        let halfPixels = CatTransitionLibrary.rgbaPixels(of: compact!.image, space: space)!
+        var identical = true
+        for y in stride(from: 0, to: atlasImage.height, by: 37) {
+            for x in stride(from: 0, to: atlasImage.width, by: 13) {
+                let f = (y * atlasImage.width + x) * 4, h = ((y / 2) * compact!.image.width + x / 2) * 4
+                if fullPixels[f..<f + 4] != halfPixels[h..<h + 4] { identical = false }
+            }
+        }
+        expect(identical, "half-resolution atlas is pixel-identical when magnified")
+        expect(CatTransitionLibrary.halfResolution([1, 2, 3, 4, 1, 2, 3, 4, 1, 2, 3, 4, 9, 9, 9, 9], width: 2, height: 2) == nil,
+               "non-uniform blocks keep full resolution")
+        let eyesImage = pngImage("Resources/CatMotion/CatEyes.png")
+        let closed = CatTransitionLibrary.makeClosedEyes(from: eyesImage)!
+        let openPixels = CatTransitionLibrary.rgbaPixels(of: eyesImage, space: eyesImage.colorSpace!)!
+        let closedPixels = CatTransitionLibrary.rgbaPixels(of: closed, space: eyesImage.colorSpace!)!
+        func inkRows(_ pixels: [UInt8]) -> [Int] {
+            (0..<eyesImage.height).filter { y in (0..<eyesImage.width).contains { pixels[(y * eyesImage.width + $0) * 4 + 3] > 0 } }
+        }
+        let openRows = inkRows(openPixels), closedRows = inkRows(closedPixels)
+        expect(closed.width == eyesImage.width && closed.height == eyesImage.height, "closed eyes overlay the same canvas")
+        expect(closedRows.count == 4 && closedRows.allSatisfy { openRows.contains($0) },
+               "closed lids are two dots tall, inside the open eyes' rows")
+        expect(closedRows.first! % 2 == 0, "closed lids stay on the 2px dot grid")
+
         print("PASS: \(checks) regression checks (Release optimization)")
     }
 }

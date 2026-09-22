@@ -10,6 +10,14 @@ struct ConsumedMouseButtons {
         if button == .right { right = true }
     }
 
+    /// A new down proves the previous up of that button was lost (tap disabled or reinstalled
+    /// in between). Without this, the stale flag would swallow the new click's drag and up
+    /// while its down reached the app, leaving that app with a stuck button.
+    mutating func noteNewDown(_ type: CGEventType) {
+        if type == .leftMouseDown { left = false }
+        if type == .rightMouseDown { right = false }
+    }
+
     mutating func shouldConsume(_ type: CGEventType) -> Bool {
         switch type {
         case .leftMouseUp:

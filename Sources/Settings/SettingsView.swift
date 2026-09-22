@@ -308,6 +308,7 @@ struct ShortcutRecorder: NSViewRepresentable {
 
     func updateNSView(_ v: ShortcutRecorderView, context: Context) {
         v.setHotkey(hotkey)
+        v.isEnabled = context.environment.isEnabled
     }
 }
 
@@ -477,6 +478,7 @@ private struct ExclusionTab: View {
 
 private struct AboutTab: View {
     @ObservedObject var store: SettingsStore
+    @State private var showingPrivacy = false
 
     var body: some View {
         VStack(spacing: 14) {
@@ -488,13 +490,15 @@ private struct AboutTab: View {
                 Text(Brand.tagline).settingsCaption()
             }
             Button("Check for Updates…") { store.checkForUpdates?() }
+            // 소스 저장소는 비공개라 외부 링크는 공개 배포 저장소만 쓴다. 처리방침은 앱에 포함된 사본.
             HStack(spacing: 16) {
-                Link("GitHub", destination: URL(string: "https://github.com/Canine89/oh-my-grid")!)
-                Link("Contact", destination: URL(string: "mailto:hgpark@goldenrabbit.co.kr")!)
-                Link("Privacy Policy", destination: URL(string: "https://github.com/Canine89/oh-my-grid/blob/main/PRIVACY.md")!)
-                Link("Changelog", destination: URL(string: "https://github.com/Canine89/oh-my-grid/blob/main/CHANGELOG.md")!)
+                Link("Contact", destination: Brand.contactURL)
+                Button("Privacy Policy") { showingPrivacy = true }
+                    .buttonStyle(.link)
+                Link("Changelog", destination: Brand.releaseNotesURL)
             }
             .font(.system(size: 12))
+            .sheet(isPresented: $showingPrivacy) { PrivacyPolicyView() }
             Spacer()
             Text("© 2026 Golden Rabbit · All rights reserved")
                 .settingsCaption()

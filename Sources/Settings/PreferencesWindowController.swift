@@ -24,9 +24,9 @@ final class PreferencesWindowController: NSObject, NSWindowDelegate {
         store.checkForUpdates = { UpdaterController.shared.checkForUpdates(nil) }
         store.captureWindowSize = { [weak self] handler in
             // 설정 창이 클릭 대상을 가리지 않도록 잠시 뒤로 보낸 뒤 캡처 모드로.
+            // 성공·Esc 취소·실패 어느 쪽으로 끝나든 설정 창을 다시 앞으로 가져온다.
             self?.window?.orderBack(nil)
-            WindowResizeController.shared.armCapture { size in
-                handler(size)
+            WindowResizeController.shared.armCapture(handler) { [weak self] in
                 self?.window?.makeKeyAndOrderFront(nil)
                 NSApp.activate(ignoringOtherApps: true)
             }
@@ -59,13 +59,13 @@ final class PreferencesWindowController: NSObject, NSWindowDelegate {
         })
         observers.append(nc.addObserver(forName: .gridSettingsChanged, object: nil, queue: .main) { [weak self] _ in
             // 메뉴 토글·온보딩 등 외부 변경 반영(자기 자신이 보낸 것도 값이 같아 무해).
-            MainActor.assumeIsolated { self?.store?.reload() }
+            MainActor.assumeIsolated { self?.store?.reload(includeSystemStatus: false) }
         })
         observers.append(nc.addObserver(forName: .appLanguageChanged, object: nil, queue: .main) { [weak self] _ in
             // 본문은 LocalizedRoot 가 다시 그린다. 창 제목만 여기서.
             MainActor.assumeIsolated {
                 self?.window?.title = String(localized: "\(Brand.name) Settings")
-                self?.store?.reload()
+                self?.store?.languageDidChange()
             }
         })
         if !AccessibilityPermission.isGranted { startPermissionPoll() }

@@ -10,6 +10,15 @@ final class ShortcutRecorderView: NSView {
 
     private var hotkey: Hotkey
     private var recording = false
+    /// SwiftUI `.disabled`는 AppKit 뷰에 전달되지 않는다 → 래퍼가 환경값으로 직접 설정한다.
+    var isEnabled = true {
+        didSet {
+            guard isEnabled != oldValue else { return }
+            if !isEnabled, window?.firstResponder === self { window?.makeFirstResponder(nil) }
+            alphaValue = isEnabled ? 1 : 0.45
+            setAccessibilityEnabled(isEnabled)
+        }
+    }
     static var isRecordingShortcut: Bool {
         guard NSApp.isActive, let recorder = NSApp.keyWindow?.firstResponder as? ShortcutRecorderView else { return false }
         return recorder.recording
@@ -47,6 +56,7 @@ final class ShortcutRecorderView: NSView {
     }
 
     override func accessibilityPerformPress() -> Bool {
+        guard isEnabled else { return false }
         clickArmed = true
         window?.makeFirstResponder(self)
         recording = true
@@ -76,7 +86,7 @@ final class ShortcutRecorderView: NSView {
         }
     }
 
-    override var acceptsFirstResponder: Bool { true }
+    override var acceptsFirstResponder: Bool { isEnabled }
 
     override func becomeFirstResponder() -> Bool {
         recording = clickArmed
@@ -92,6 +102,7 @@ final class ShortcutRecorderView: NSView {
     }
 
     override func mouseDown(with event: NSEvent) {
+        guard isEnabled else { return }
         clickArmed = true
         if window?.firstResponder === self {
             // 이미 포커스가 있으면(자동 첫 응답자) 다시 만들어 녹화 상태로 전환.

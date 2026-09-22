@@ -62,7 +62,9 @@ final class SettingsStore: ObservableObject {
     }
 
     /// 외부 변경(메뉴 토글, 온보딩, 권한 허용)을 다시 읽는다. didSet 쓰기는 건너뛴다.
-    func reload() {
+    /// `includeSystemStatus`가 false 면 권한·로그인 항목 조회(동기 IPC)를 생략한다 — 슬라이더를
+    /// 끄는 동안 값마다 불리는 경로라 메인 스레드(=이벤트 탭 콜백)를 막지 않게 한다.
+    func reload(includeSystemStatus: Bool = true) {
         loading = true
         defer { loading = false }
         let s = settings
@@ -76,11 +78,21 @@ final class SettingsStore: ObservableObject {
         hotkey = s.gridHotkey
         keyboardSnapEnabled = s.keyboardSnapEnabled
         snapHotkeys = s.snapHotkeys
-        customPresets = s.customPresets
+        // 저장 전(유효하지 않은 값이 남은) 편집 중이면 덮어쓰지 않는다 — 다른 설정을 바꾸거나 앱을
+        // 오갈 때마다 편집 내용과 경고가 사라지던 문제. 저장된 목록과 다른 건 이 편집뿐이다.
+        if customPresets.allSatisfy(\.isValid) { customPresets = s.customPresets }
         excludedApps = s.excludedApps
+        guard includeSystemStatus else { return }
         launchAtLogin = LoginItemController.isEnabled
         launchAtLoginMessage = LoginItemController.statusMessage
         permissionGranted = AccessibilityPermission.isGranted
+    }
+
+    /// 표시 언어가 바뀌면 이전 언어로 만든 오류 문구를 지운다.
+    func languageDidChange() {
+        reload(includeSystemStatus: false)
+        hotkeyError = ""
+        snapHotkeyError = ""
     }
 
     // MARK: 동작

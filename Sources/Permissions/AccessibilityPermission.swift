@@ -17,6 +17,13 @@ enum AccessibilityPermission {
         cacheLock.lock()
         cachedGranted = granted
         cacheLock.unlock()
+        if !granted {
+            // 이 동기 조회가 회수를 먼저 관찰하면 캐시가 이미 false 라 `refreshAsync` 는 "변화 없음"으로
+            // 끝난다. 그래도 남은 능동 탭은 반드시 내려야 하므로 실제 탭 상태 기준으로 정리를 예약한다.
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated { reconcile(granted: false, changed: false) }
+            }
+        }
         return granted
     }
 
@@ -150,7 +157,9 @@ enum AccessibilityPermission {
     static func startMonitoringChanges() {
         DistributedNotificationCenter.default().addObserver(forName: tccChangedNote, object: nil, queue: nil) { _ in
             // 토글 직후 tccd가 안정될 시간을 약간 두고, IPC는 전용 큐에서.
+            // 0.3초 시점에 아직 이전 값이 보일 수 있어 한 번 더 확인한다.
             refreshAsync(afterDelay: 0.3)
+            refreshAsync(afterDelay: 1.5)
         }
     }
 
@@ -163,28 +172,37 @@ enum AccessibilityPermission {
             let changed = granted != cachedGranted
             cachedGranted = granted
             cacheLock.unlock()
-            guard changed else { return }
-            glog("접근성 권한 변경 감지 → granted=\(granted)")
+            if changed { glog("접근성 권한 변경 감지 → granted=\(granted)") }
             DispatchQueue.main.async {
-                MainActor.assumeIsolated { handleTransition(granted: granted) }
+                MainActor.assumeIsolated { reconcile(granted: granted, changed: changed) }
             }
         }
     }
 
+    /// 신뢰 상태와 **실제 탭 상태**를 맞춘다. 캐시 값의 변화만 보면 다른 경로(메뉴 열기 등)가
+    /// 캐시를 먼저 갱신했을 때 회수 처리를 놓친다.
     @MainActor
-    private static func handleTransition(granted: Bool) {
+    private static func reconcile(granted: Bool, changed: Bool) {
+        let tap = MouseEventTap.shared
         if granted {
-            _ = MouseEventTap.shared.start()
-        } else {
+            // 재허용 직후에는 TCC 반영 지연으로 탭 생성이 실패할 수 있다 → watcher 로 재시도.
+            if !tap.isInstalled, !tap.start() {
+                glog("권한 허용 상태에서 탭 설치 실패 → watcher로 재시도")
+                NotificationCenter.default.post(name: .accessibilityPermissionWatchRequested, object: nil)
+            }
+        } else if tap.isInstalled {
             // 회수됨: 탭을 즉시 내리고 진행 중이던 모드를 모두 정리한다.
-            MouseEventTap.shared.stop()
+            glog("권한 회수 상태에서 남은 이벤트 탭 해제")
+            tap.stop()
             GridSessionController.shared.cancel()
             WindowResizeController.shared.cancel()
             PermissionNotice.showDenied()
             // 재허용을 감지하면 watcher가 탭을 복구한다.
             NotificationCenter.default.post(name: .accessibilityPermissionWatchRequested, object: nil)
+            notifyStatusChanged()
+            return
         }
-        notifyStatusChanged()
+        if changed { notifyStatusChanged() }
     }
 }
 

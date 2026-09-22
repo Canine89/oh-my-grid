@@ -33,13 +33,39 @@ final class OnboardingModel: ObservableObject {
     @Published var snapSucceeded = false
     @Published var launchAtLogin: Bool = LoginItemController.isEnabled
     @Published var launchAtLoginError: String?
-    @Published var edgeSnap: Bool = Settings.shared.edgeSnapEnabled
+    @Published var edgeSnap: Bool
     /// nil 이면 "현재 설정 유지"(프리셋과 일치하지 않는 사용자 지정 크기).
-    @Published var gridPreset: GridPreset? =
-        GridPreset.matching(columns: Settings.shared.columns, rows: Settings.shared.rows)
+    @Published var gridPreset: GridPreset?
+    /// 저장된 값(가이드를 연 뒤 설정 창에서 바뀌면 따라간다). 마침 버튼은 **사용자가 가이드에서
+    /// 바꾼 값만** 쓴다 — 그대로 쓰면 그 사이 설정 창에서 바꾼 값을 되돌린다.
+    private var savedEdgeSnap: Bool
+    private(set) var savedGridPreset: GridPreset?
 
-    var hotkeyDisplay: String { Settings.shared.gridHotkey.displayString }
-    var currentGridLabel: String { "\(Settings.shared.columns) × \(Settings.shared.rows)" }
+    private let settings: Settings
+
+    init(settings: Settings = .shared) {
+        self.settings = settings
+        edgeSnap = settings.edgeSnapEnabled
+        savedEdgeSnap = settings.edgeSnapEnabled
+        let preset = GridPreset.matching(columns: settings.columns, rows: settings.rows)
+        gridPreset = preset
+        savedGridPreset = preset
+    }
+
+    var hotkeyDisplay: String { settings.gridHotkey.displayString }
+    var currentGridLabel: String { "\(settings.columns) × \(settings.rows)" }
+    /// 저장된 크기가 프리셋이 아니면 "현재" 선택지를 **계속** 보여 준다(다른 칸을 눌러 봐도 되돌아갈 수 있게).
+    var showsCurrentGridOption: Bool { savedGridPreset == nil }
+
+    /// 설정 창 등 외부 변경을 반영한다. 가이드에서 이미 바꾼 선택은 유지한다.
+    func syncFromSettings() {
+        let edge = settings.edgeSnapEnabled
+        if edgeSnap == savedEdgeSnap { edgeSnap = edge }
+        savedEdgeSnap = edge
+        let preset = GridPreset.matching(columns: settings.columns, rows: settings.rows)
+        if gridPreset == savedGridPreset { gridPreset = preset }
+        savedGridPreset = preset
+    }
 
     /// 윈도우 컨트롤러가 채운다.
     var onFinish: (() -> Void)?
@@ -60,10 +86,11 @@ final class OnboardingModel: ObservableObject {
     /// 마무리 화면 선택값을 실제 설정에 반영한다.
     func applyFinishChoices() -> Bool {
         launchAtLoginError = nil
-        Settings.shared.edgeSnapEnabled = edgeSnap
-        if let preset = gridPreset {
-            Settings.shared.columns = preset.columns
-            Settings.shared.rows = preset.rows
+        syncFromSettings()
+        if edgeSnap != savedEdgeSnap { settings.edgeSnapEnabled = edgeSnap }
+        if let preset = gridPreset, preset != savedGridPreset {
+            settings.columns = preset.columns
+            settings.rows = preset.rows
         }
         if launchAtLogin != LoginItemController.isEnabled {
             do {

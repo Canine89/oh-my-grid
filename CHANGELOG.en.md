@@ -1,0 +1,21 @@
+# Changelog
+
+English release notes shown in the update dialog. The Korean history is in `CHANGELOG.md`.
+Each release needs a `## <version>` section in both files.
+
+## 1.11.0
+
+- **In grid mode the pointer becomes a cat paw.** It grips and releases while you drag, and follows the Accessibility pointer size and Reduce Motion settings.
+- The cat now blinks whichever way it is looking (it practically never blinked before). With Reduce Motion on, it looks at the pointer without the head-turn animation. The cat artwork now uses about 12 MB of memory instead of 47 MB.
+- Fixed: resizing a window from its top or left border into a screen edge maximized or half-snapped the window.
+- Edge snapping no longer triggers on the border between two displays, so moving a window to the other display no longer snaps it to a half.
+- Fixed: after macOS briefly paused input monitoring, a plain right-click could open the grid, or the next click could leave a mouse button stuck.
+- Fixed: revoking Accessibility access and then opening the menu could leave input monitoring running, and granting access again did not always restore the features.
+- Fixed: the menu showed "Retry Update…" when there simply was no new version.
+- Keyboard snapping: fixed windows moving to the wrong display when their center was off-screen, and a misleading "size limited" message for full-screen windows. Apps that size windows in character steps, such as terminals, now count as snapped.
+- Shortcuts: combinations using only ⌥ and ⇧ (such as ⌥L) can no longer be assigned, because they block typing characters in other apps; stored ones fall back to the defaults. Key names now match your keyboard layout (AZERTY and others). The grid shortcut is passed through to the app while the grid is turned off.
+- Settings: turning off Keyboard Snapping now really disables the shortcut fields. Fixed unsaved custom sizes disappearing when another setting changed, and the Settings window staying behind other windows after cancelling "capture from window".
+- Cleaned up broken links in About: the privacy policy now opens inside the app, and the changelog links to the public releases page.
+- Getting Started: fixed "Get Started" reverting changes made in Settings meanwhile, the "Current" custom grid option disappearing, and the language selection not updating.
+- If the display arrangement changes while the grid is open, the snap is cancelled instead of using the old layout.
+- Update notes are now available in English and Korean.

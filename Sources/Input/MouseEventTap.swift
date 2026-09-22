@@ -24,6 +24,9 @@ final class MouseEventTap {
     private var reinstallScheduled = false
     private let stallGuard = TapStallGuard()
 
+    /// 탭이 설치돼 있는지(권한 회수 시 내려야 할 능동 탭이 남아 있는지 판정용).
+    var isInstalled: Bool { tap != nil }
+
     /// 앱 시작 시 1회 호출 — 탭 설치. 권한이 없으면 false.
     @discardableResult
     func start() -> Bool {
@@ -119,6 +122,12 @@ final class MouseEventTap {
     /// 메인 스레드 정지로 탭이 잠시 꺼졌다가 회복된 뒤. 그 사이 놓친 버튼 up 때문에 다음 클릭을
     /// 잘못 소비하지 않도록 버튼 상태를 초기화하고 진행 중이던 세션은 정리한다.
     private func recoverFromStall() {
+        resetAfterMissedEvents()
+    }
+
+    /// 탭이 꺼져 있던 동안 지나간 이벤트(특히 버튼 up)는 볼 수 없다. 남은 버튼 상태로
+    /// 평범한 우클릭을 그리드 제스처로 오인하거나 다음 클릭의 up 을 삼키지 않도록 초기화한다.
+    private func resetAfterMissedEvents() {
         leftDown = false
         consumedButtons = ConsumedMouseButtons()
         let session = GridSessionController.shared
@@ -137,11 +146,14 @@ final class MouseEventTap {
             // 권한 회수로 시스템이 탭을 껐을 수 있다 → 신뢰를 백그라운드에서 재확인하고(콜백에서 IPC 금지),
             // 마지막으로 확인된 신뢰가 없으면 되켜지 않는다. 회수 상태의 능동 탭은 시스템 입력을 멈출 수 있다.
             AccessibilityPermission.refreshAsync()
+            resetAfterMissedEvents()
             if let tap, !stallGuard.isSuspended, AccessibilityPermission.lastKnownGranted {
                 CGEvent.tapEnable(tap: tap, enable: true)
             }
             return pass
         }
+
+        consumedButtons.noteNewDown(type)
 
         // Finish consumed button pairs even after the mode ended or the frontmost app changed.
         if consumedButtons.shouldConsume(type) {
@@ -258,10 +270,10 @@ final class MouseEventTap {
             if leftDown, Settings.shared.gridHotkey.matches(event) {
                 if session.isArmed {
                     session.cancel()
-                } else {
-                    session.arm(at: event.location)
+                    return nil
                 }
-                return nil
+                // 무장하지 못했으면(그리드 꺼짐·권한 없음) 키를 삼키지 않고 앱에 돌려준다.
+                return session.arm(at: event.location) ? nil : pass
             }
             return pass
 

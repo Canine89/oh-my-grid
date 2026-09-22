@@ -36,19 +36,26 @@ final class Settings {
     }
 
     /// 동작별 사용자 지정 단축키. 없는 동작은 `SnapAction.defaultHotkey`.
+    /// 모든 keyDown 마다 이벤트 탭 콜백에서 읽히므로 디코딩 결과를 캐시한다(쓰기 때 무효화).
+    /// 지금 규칙으로 유효하지 않은 옛 저장값(예: ⌥ 단독)은 버리고 기본값을 쓴다.
     var snapHotkeys: [SnapAction: Hotkey] {
         get {
-            guard let data = defaults.data(forKey: Keys.snapHotkeys),
-                  let raw = try? JSONDecoder().decode([String: Hotkey].self, from: data) else { return [:] }
+            if let cached = snapHotkeysCache { return cached }
             var out: [SnapAction: Hotkey] = [:]
-            for (k, v) in raw { if let a = SnapAction(rawValue: k) { out[a] = v } }
+            if let data = defaults.data(forKey: Keys.snapHotkeys),
+               let raw = try? JSONDecoder().decode([String: Hotkey].self, from: data) {
+                for (k, v) in raw { if let a = SnapAction(rawValue: k), v.isValid { out[a] = v } }
+            }
+            snapHotkeysCache = out
             return out
         }
         set {
+            snapHotkeysCache = nil
             let raw = Dictionary(uniqueKeysWithValues: newValue.map { ($0.key.rawValue, $0.value) })
             if let data = try? JSONEncoder().encode(raw) { defaults.set(data, forKey: Keys.snapHotkeys) }
         }
     }
+    private var snapHotkeysCache: [SnapAction: Hotkey]?
 
     func snapHotkey(for action: SnapAction) -> Hotkey {
         snapHotkeys[action] ?? action.defaultHotkey
@@ -144,7 +151,8 @@ final class Settings {
                   let mods = defaults.object(forKey: Keys.hotkeyMods) as? Int else {
                 return .default
             }
-            return Hotkey(keyCode: code, mods: HotkeyModifiers(rawValue: mods))
+            let hotkey = Hotkey(keyCode: code, mods: HotkeyModifiers(rawValue: mods))
+            return hotkey.isValid ? hotkey : .default
         }
         set {
             defaults.set(newValue.keyCode, forKey: Keys.hotkeyKeyCode)

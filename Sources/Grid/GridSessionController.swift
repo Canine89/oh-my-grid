@@ -7,7 +7,20 @@ import ApplicationServices
 @MainActor
 final class GridSessionController {
     static let shared = GridSessionController()
-    private init() {}
+    private init() {
+        // 세션 도중 모니터 연결·해제·해상도 변경 → 계산해 둔 영역이 옛 배치 기준이 된다. 잘못된
+        // 사각형으로 스냅하지 않도록 진행 중인 그리드·가장자리 미리보기·확정 대기를 모두 취소한다.
+        NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification,
+                                               object: nil, queue: .main) { _ in
+            MainActor.assumeIsolated {
+                let session = GridSessionController.shared
+                guard session.isArmed || session.hasPending || session.overlay != nil
+                        || session.dragStartPoint != nil else { return }
+                glog("화면 구성 변경 → 진행 중인 스냅 세션 취소")
+                session.cancel()
+            }
+        }
+    }
 
     private(set) var isArmed = false
     /// 우클릭-업으로 선택이 잠긴 뒤(좌버튼 해제 대기 중)면 true.
@@ -17,6 +30,8 @@ final class GridSessionController {
     /// 커밋된 창 배치(적용+검증)의 취소 토큰. `beginDrag`의 매 클릭 `cancel()`에는 살아남고,
     /// 새 그리드 무장·같은 창 재드래그·새 커밋 때만 교체/취소된다.
     private var activePlacement: WindowRequest?
+    /// `activePlacement`가 옮기는 창. 다른 창을 드래그할 때는 그 배치를 끊지 않는다.
+    private var activePlacementWindow: AXUIElement?
     private var sessionGeneration = 0
     private var commitWhenReady = false
     private var checkingDrag = false
@@ -38,8 +53,8 @@ final class GridSessionController {
     // MARK: 가장자리 절반 스냅 (일반 드래그) 상태
     /// 드래그 중인 후보 창. 비용이 큰 AX 조회를 클릭마다 하지 않으려고 **첫 드래그 시점에 비동기**로 캡처.
     private var dragCandidate: AXUIElement?
-    /// 후보 창의 초기 origin(CG 전역). 가장자리 진입 시 이동 여부 판별에 사용.
-    private var dragInitialOrigin: CGPoint?
+    /// 후보 창의 초기 프레임(CG 전역). 가장자리 진입 시 이동/리사이즈 판별에 사용.
+    private var dragInitialFrame: CGRect?
     /// 마우스 다운 지점(후보 창 조회 위치). 드래그가 시작될 때까지 AX는 건드리지 않는다.
     private var dragStartPoint: CGPoint?
     /// 이번 드래그에서 후보 창을 아직 캡처하지 않았으면 true(첫 드래그 이벤트에서 1회 캡처).
@@ -48,6 +63,8 @@ final class GridSessionController {
     private var dragToken = 0
     /// 후보 창이 실제로 이동해 "창 드래그"로 확정되었는지(텍스트 선택/리사이즈 오작동 방지).
     private var dragConfirmed = false
+    /// 이번 드래그가 창 테두리 리사이즈로 판명됨 → 이 드래그에서는 가장자리 스냅을 하지 않는다.
+    private var dragRejected = false
     /// 미리보기가 떠 있는 존. nil이면 가장자리 밖.
     private var currentZone: ScreenGeometry.EdgeZone?
     /// 현재 존의 사용 영역(메뉴바/Dock 제외, CG 전역)과 디스플레이.
@@ -86,6 +103,7 @@ final class GridSessionController {
         placementRequest = WindowRequest()
         activePlacement?.cancel()
         activePlacement = nil
+        activePlacementWindow = nil
         sessionGeneration &+= 1
         let generation = sessionGeneration
         commitWhenReady = false
@@ -122,7 +140,10 @@ final class GridSessionController {
             case .success(let snapshot):
                 self.targetWindow = snapshot.element
                 if self.commitWhenReady { self.commitPending() }
-                else { self.overlay?.fadeIn() }
+                else {
+                    self.overlay?.fadeIn()
+                    PawCursorController.shared.start()
+                }
             case .failure(let error):
                 self.cancel()
                 PermissionNotice.show(text: error.message)
@@ -134,6 +155,7 @@ final class GridSessionController {
     /// 무장 중 마우스 이동 시 호출 — 선택 셀 블록 갱신. (창은 건드리지 않음)
     func update(to point: CGPoint) {
         guard isArmed else { return }
+        PawCursorController.shared.updatePosition()
         current = ScreenGeometry.cell(at: point,
                                       bounds: displayBounds,
                                       cols: Settings.shared.columns,
@@ -175,11 +197,15 @@ final class GridSessionController {
         activePlacement?.cancel()
         let request = WindowRequest()
         activePlacement = request
+        activePlacementWindow = window
         // Let the OS finish its drag before applying the final frame once.
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { [weak self] in
             guard let self, !request.isCancelled else { return }
             AXWindowController.shared.setFrame(frame, for: window, request: request) { [weak self] result in
-                if let self, self.activePlacement === request { self.activePlacement = nil }
+                if let self, self.activePlacement === request {
+                    self.activePlacement = nil
+                    self.activePlacementWindow = nil
+                }
                 switch result {
                 case .success(let actual):
                     NotificationCenter.default.post(name: .gridSnapCommitted, object: nil,
@@ -230,7 +256,7 @@ final class GridSessionController {
             guard let self, self.dragToken == token else { return }
             guard case .success(let snapshot) = result else { return }
             self.dragCandidate = snapshot.element
-            self.dragInitialOrigin = snapshot.frame.origin
+            self.dragInitialFrame = snapshot.frame
             if let point = self.latestDragPoint { self.updateEdgeDrag(to: point) }
         }
     }
@@ -244,11 +270,12 @@ final class GridSessionController {
             needsCandidate = false
             captureCandidateAsync()
         }
-        guard dragCandidate != nil else { return }   // 비동기 캡처 완료 전이면 다음 이벤트에서 처리
+        guard dragCandidate != nil, !dragRejected else { return }   // 캡처 전이면 다음 이벤트에서 처리
         guard let display = ScreenGeometry.displayContaining(cgPoint: point),
               let screen = ScreenGeometry.screen(for: display.id) else { return }
 
-        let zone = ScreenGeometry.edgeZone(at: point, bounds: display.bounds, threshold: edgeThreshold)
+        let zone = ScreenGeometry.edgeZone(at: point, bounds: display.bounds, threshold: edgeThreshold,
+                                           neighbors: ScreenGeometry.allDisplays().map(\.bounds))
         guard let zone else {
             if currentZone != nil { hideEdgePreview() }
             return
@@ -256,7 +283,7 @@ final class GridSessionController {
 
         // 실제 창 드래그인지 확정(초기 origin 대비 이동). 아직이면 미리보기 보류.
         if !dragConfirmed {
-            guard !checkingDrag, let initial = dragInitialOrigin, let candidate = dragCandidate else { return }
+            guard !checkingDrag, let initial = dragInitialFrame, let candidate = dragCandidate else { return }
             checkingDrag = true
             let token = dragToken
             AXWindowController.shared.inspect(candidate) { [weak self] result in
@@ -265,11 +292,24 @@ final class GridSessionController {
                 self.checkingDrag = false
                 guard self.dragToken == token else { return }
                 guard case .success(let snapshot) = result else { return }
-                if hypot(snapshot.frame.minX - initial.x, snapshot.frame.minY - initial.y) >= self.dragConfirmDistance {
+                // 스냅 배치가 아직 진행 중인 창은 크기가 바뀌는 중이라 리사이즈 판정을 하지 않는다.
+                let beingPlaced = self.activePlacementWindow.map { CFEqual($0, candidate) } ?? false
+                if !beingPlaced, ScreenGeometry.isBorderResize(from: initial, to: snapshot.frame) {
+                    // 위·왼쪽 테두리 리사이즈도 origin 이 움직인다 — 창 이동이 아니다.
+                    self.dragRejected = true
+                    return
+                }
+                if ScreenGeometry.isWindowMove(from: initial, to: snapshot.frame,
+                                               minimumDistance: self.dragConfirmDistance)
+                    || (beingPlaced && hypot(snapshot.frame.minX - initial.minX,
+                                             snapshot.frame.minY - initial.minY) >= self.dragConfirmDistance) {
                     self.dragConfirmed = true
-                    // 사용자가 창을 다시 잡았다 → 진행 중이던 이전 배치 검증이 드래그와 싸우지 않게 중단.
-                    self.activePlacement?.cancel()
-                    self.activePlacement = nil
+                    // 사용자가 **같은 창**을 다시 잡았다 → 진행 중이던 배치 검증이 드래그와 싸우지 않게 중단.
+                    if beingPlaced {
+                        self.activePlacement?.cancel()
+                        self.activePlacement = nil
+                        self.activePlacementWindow = nil
+                    }
                     if let point = self.latestDragPoint { self.updateEdgeDrag(to: point) }
                 }
             }
@@ -322,7 +362,8 @@ final class GridSessionController {
         checkingDrag = false
         latestDragPoint = nil
         dragCandidate = nil
-        dragInitialOrigin = nil
+        dragInitialFrame = nil
+        dragRejected = false
         dragStartPoint = nil
         needsCandidate = false
         dragConfirmed = false
@@ -373,6 +414,7 @@ final class GridSessionController {
     }
 
     private func teardownOverlay() {
+        PawCursorController.shared.stop()
         watchdog?.invalidate()
         watchdog = nil
         overlay?.gridView.stopCat()   // 졸음 타이머를 먼저 내린다(오버레이가 사라진 뒤 돌면 안 됨).

@@ -51,8 +51,7 @@ final class KeyboardSnapController {
 
     private func place(_ action: SnapAction, snapshot: WindowSnapshot, generation: Int) {
         let frame = snapshot.frame
-        let center = CGPoint(x: frame.midX, y: frame.midY)
-        guard let display = ScreenGeometry.displayContaining(cgPoint: center),
+        guard let display = ScreenGeometry.display(forWindow: frame),
               let screen = ScreenGeometry.screen(for: display.id) else { return }
         let usable = ScreenGeometry.cgVisibleBounds(for: screen)
         var target = action.targetRect(usable: usable, current: frame)

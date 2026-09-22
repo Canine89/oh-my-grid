@@ -17,6 +17,7 @@ struct WindowSnapshot {
 
 enum WindowFailure: Error, Equatable {
     case permission, noWindow, invalidGeometry, unsupported, unresponsive, constrained, unavailable, cancelled
+    case fullScreen
 
     static func fromAX(_ error: AXError) -> Self {
         switch error {
@@ -38,6 +39,7 @@ enum WindowFailure: Error, Equatable {
         case .unresponsive: return String(localized: "Couldn’t communicate with this app. It may be busy or window access may be restricted.")
         case .constrained: return String(localized: "The app limited the window’s size or position. The requested layout could not be applied.")
         case .unavailable: return String(localized: "Window access failed. Check Accessibility access and try a different window.")
+        case .fullScreen: return String(localized: "This window is in full screen. Exit full screen to move or resize it.")
         }
     }
 }
@@ -113,6 +115,9 @@ final class AXWindowController: @unchecked Sendable {
         case .failure(let error): return .failure(error)
         }
         if ScreenGeometry.matches(before.frame, target: rect) { return .success(()) }
+        // 전체 화면·최소화된 창은 쓰기를 받아 주고 무시한다 → 검증 끝에 엉뚱한 "크기 제한" 안내가 뜬다.
+        if boolAttribute(window, "AXFullScreen") { return .failure(.fullScreen) }
+        if boolAttribute(window, kAXMinimizedAttribute) { return .failure(.noWindow) }
         var movable: DarwinBoolean = false
         var resizable: DarwinBoolean = false
         let positionError = AXUIElementIsAttributeSettable(window, kAXPositionAttribute as CFString, &movable)
@@ -204,6 +209,10 @@ final class AXWindowController: @unchecked Sendable {
                         if error != .success { glog("Position correction failed: \(error.rawValue)") }
                     }
                     self.verifyPlacement(target, window: window, request: request, attempt: attempt + 1, completion: completion)
+                } else if ScreenGeometry.matchesWithinSizeIncrements(actual.frame, target: target) {
+                    // 터미널처럼 글자 격자 단위로만 크기를 맞추는 앱: 위치는 정확하고 크기만 한 칸 이내로 작다.
+                    glog("Placement settled to app size increments: \(rs(actual.frame))")
+                    DispatchQueue.main.async { completion(.success(actual)) }
                 } else {
                     glog("Placement constrained: target=\(rs(target)), actual=\(rs(actual.frame))")
                     DispatchQueue.main.async { completion(.failure(.constrained)) }
@@ -291,6 +300,13 @@ final class AXWindowController: @unchecked Sendable {
     }
 
     private func prepare(_ element: AXUIElement) { AXUIElementSetMessagingTimeout(element, timeout) }
+
+    /// 불리언 속성. 지원하지 않거나 읽기 실패면 false(배치를 막지 않는다).
+    private func boolAttribute(_ element: AXUIElement, _ attribute: String) -> Bool {
+        guard case .success(let value) = readAttribute(element, attribute),
+              CFGetTypeID(value) == CFBooleanGetTypeID() else { return false }
+        return CFBooleanGetValue((value as! CFBoolean))
+    }
 
     private func failure(_ error: AXError) -> WindowFailure {
         glog("AX call failed: \(error.rawValue)")

@@ -42,6 +42,8 @@ final class WindowResizeController {
     private(set) var pendingSize: CGSize?
     /// 크기 가져오기 모드: 다음 클릭한 창의 크기를 이 핸들러로 넘긴다(리사이즈는 하지 않음).
     private var captureHandler: ((CGSize) -> Void)?
+    /// 크기 가져오기 모드가 끝날 때(성공·취소·실패 공통) 한 번 호출 — 설정 창을 다시 앞으로.
+    private var captureFinished: (() -> Void)?
     var isArmed: Bool { pendingSize != nil || captureHandler != nil }
     private var hud: ResizeHUDWindow?
 
@@ -75,14 +77,17 @@ final class WindowResizeController {
     }
 
     /// 크기 가져오기 무장 — 다음 클릭한 창의 현재 크기를 `handler`로 전달한다(설정의 프리셋 추가용).
-    func armCapture(_ handler: @escaping (CGSize) -> Void) {
+    func armCapture(_ handler: @escaping (CGSize) -> Void, finished: @escaping () -> Void = {}) {
+        captureFinished = nil   // 다시 무장하는 것이므로 이전 요청의 "설정 창 올리기"는 하지 않는다.
         cancel()
         guard AccessibilityPermission.isGranted else {
             PermissionNotice.showDenied()
+            finished()
             return
         }
         pendingSize = nil
         captureHandler = handler
+        captureFinished = finished
         hoverPoint = nil
         MouseEventTap.shared.setTracksMouseMoved(true)
         showHUD(text: String(localized: "Click a window to capture its size   (Esc to cancel)"))
@@ -102,6 +107,9 @@ final class WindowResizeController {
         MouseEventTap.shared.setTracksMouseMoved(false)
         hideHUD()
         hideHighlight()
+        let finished = captureFinished
+        captureFinished = nil
+        finished?()
     }
 
     /// 무장 중 마우스 이동 시 호출 — 커서 아래 창을 비동기로 찾아 강조한다.
@@ -132,9 +140,13 @@ final class WindowResizeController {
         guard isArmed else { return }
         let size = pendingSize
         let handler = captureHandler
+        // 클릭 지점 조회가 끝난 뒤에 설정 창을 올린다(먼저 올리면 조회가 설정 창을 집는다).
+        let finished = captureFinished
+        captureFinished = nil
         cancel()
         let generation = actionGeneration
         AXWindowController.shared.queryWindow(at: point, request: request) { [weak self] result in
+            defer { finished?() }
             guard let self, self.actionGeneration == generation else { return }
             switch result {
             case .failure(let error): PermissionNotice.show(text: error.message)

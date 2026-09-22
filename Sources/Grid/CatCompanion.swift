@@ -87,7 +87,13 @@ final class CatCompanion {
     private var completionTimer: Timer?
     private var sleepPending = false
     private var timer: Timer?
+    /// 지금 idle 타이머가 "마지막 움직임 후 dozeDelay" 를 기다리는 중인지(졸음 단계 타이머와 구분).
+    private var idleTimerWaitsForActivity = false
+    private var lastActivity: CFTimeInterval = 0
+    /// 깜빡임 예약과 눈을 다시 뜨는 타이머 모두 여기 둔다 → `stop()`이 확실히 내린다.
     private var blinkTimer: Timer?
+    /// 동작 줄이기(손쉬운 사용): 머리 전환·눈 이동을 애니메이션 없이 최종 포즈로 바로 바꾼다.
+    private var reduceMotion = false
     /// 머리 중심의 뷰-로컬 좌표. `start(center:)`에서 한 번만 정해진다.
     private var center: CGPoint = .zero
 
@@ -130,6 +136,7 @@ final class CatCompanion {
         pointerGaze = .zero
         CATransaction.commit()
 
+        reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         mood = .tracking
         facing = nil
         target = nil
@@ -138,7 +145,7 @@ final class CatCompanion {
         playbackGeneration += 1
         completionTimer?.invalidate(); completionTimer = nil
         playingSamples = []; playingDurations = []
-        restartTimer(after: dozeDelay)
+        noteActivity()
         scheduleBlink()
     }
 
@@ -174,7 +181,7 @@ final class CatCompanion {
         } else {
             annoyed = distance < Self.annoyRadius
         }
-        restartTimer(after: dozeDelay)
+        noteActivity()
         sleepPending = false
 
         if annoyed {
@@ -292,6 +299,10 @@ final class CatCompanion {
         let durations = Self.frameDurations(count: samples.count)
         let total = durations.reduce(0, +)
         guard total > 0 else { return }
+        if reduceMotion {
+            showSettled(last: last, destination: destination)
+            return
+        }
         var elapsed = 0.0
         var keyTimes: [NSNumber] = [0]
         for duration in durations {
@@ -313,12 +324,15 @@ final class CatCompanion {
         CATransaction.setDisableActions(true)
         layer.contents = CatTransitionLibrary.settledImage(for: destination?.rawValue ?? "neutral") ?? last.image
         layer.add(animation, forKey: Self.clipKey)
-        eyes.isHidden = false
-        let oldEyePosition = eyes.presentation()?.position ?? eyes.position
         let positions = samples.map { sample -> NSValue in
             let offset = sample.pose.eyeOffset(toward: pointerGaze)
             return NSValue(point: CGPoint(x: 64 + offset.x, y: 64 + offset.y))
         }
+        // 정적 포즈(눈이 그림에 포함, 눈 레이어 숨김)에서 시작하면 숨어 있던 옛 위치가 아니라
+        // 클립 첫 프레임의 눈 위치에서 출발한다.
+        let oldEyePosition = eyes.isHidden ? positions[0].pointValue
+                                           : (eyes.presentation()?.position ?? eyes.position)
+        eyes.isHidden = false
         let eyeMotion = CAKeyframeAnimation(keyPath: "position")
         eyeMotion.values = [NSValue(point: oldEyePosition)] + positions.dropFirst()
         eyeMotion.keyTimes = keyTimes
@@ -331,12 +345,37 @@ final class CatCompanion {
         scheduleCompletion(after: total, destination: destination)
     }
 
+    /// 동작 줄이기: 전환 클립 없이 목적지 포즈와 눈 위치를 바로 보여 주고, 완료 처리는 평소대로 한다.
+    private func showSettled(last: CatTransitionLibrary.Sample, destination: Direction?) {
+        let offset = last.pose.eyeOffset(toward: pointerGaze)
+        transitioning = true
+        activeDestination = destination
+        transitionStartedAt = CACurrentMediaTime()
+        playingSamples = [last]
+        playingDurations = []
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        layer.removeAnimation(forKey: Self.clipKey)
+        layer.contents = CatTransitionLibrary.settledImage(for: destination?.rawValue ?? "neutral") ?? last.image
+        eyes.removeAllAnimations()
+        eyes.position = CGPoint(x: 64 + offset.x, y: 64 + offset.y)
+        eyes.isHidden = false
+        CATransaction.commit()
+        scheduleCompletion(after: 0, destination: destination)
+    }
+
     private func aimEyes(pose: CatTransitionLibrary.Pose) {
         let offset = pose.eyeOffset(toward: pointerGaze)
         let destination = CGPoint(x: 64 + offset.x, y: 64 + offset.y)
-        // During head playback retain its authored eye path until a new pointer aim differs.
+        // 머리 전환 클립은 시작 시점의 조준으로 눈 경로를 미리 짜 둔다. 재생 중(~0.17초)에는 그 경로를
+        // 유지하고, 완료 콜백이 곧바로 이 함수를 다시 불러 그 사이 바뀐 조준으로 옮긴다.
         guard !transitioning else { return }
         guard eyes.position != destination else { return }
+        if reduceMotion {
+            eyes.removeAnimation(forKey: "gaze")
+            eyes.position = destination
+            return
+        }
         let current = eyes.presentation()?.position ?? eyes.position
         let midpoint = CGPoint(x: ((current.x + destination.x) / 4).rounded() * 2,
                                y: ((current.y + destination.y) / 4).rounded() * 2)
@@ -386,40 +425,80 @@ final class CatCompanion {
 
     /// 추적 중 가끔 눈을 깜빡인다. 살아 있는 느낌을 준다.
     private func scheduleBlink() {
+        scheduleBlinkTimer(after: .random(in: blinkEvery)) { $0.blink() }
+    }
+
+    private func scheduleBlinkTimer(after delay: TimeInterval, _ action: @escaping (CatCompanion) -> Void) {
         blinkTimer?.invalidate()
-        blinkTimer = Timer.scheduledTimer(withTimeInterval: .random(in: blinkEvery),
-                                          repeats: false) { [weak self] _ in
-            Task { @MainActor in self?.blink() }
+        blinkTimer = Timer.scheduledTimer(withTimeInterval: delay, repeats: false) { [weak self] _ in
+            Task { @MainActor in
+                // 세션이 끝났으면(숨김) 다시 예약하지 않는다 — 다음 `start()`가 새로 예약한다.
+                guard let self, !self.layer.isHidden else { return }
+                action(self)
+            }
         }
     }
 
     private func blink() {
-        // 깜빡임 그림(cat-doze1)은 **정면 전용**이다. 옆을 보는 중에 끼워 넣으면
-        // 고개가 정면으로 튀었다 돌아와서 얼굴이 작아졌다 커지는 것처럼 보인다.
-        guard !layer.isHidden, case .tracking = mood, facing == nil, !transitioning else {
+        guard case .tracking = mood, !transitioning else {
             scheduleBlink()
             return
         }
-        showStatic("cat-doze1")
-        Timer.scheduledTimer(withTimeInterval: blinkFrame, repeats: false) { [weak self] _ in
-            Task { @MainActor in
-                guard let self, !self.layer.isHidden,
-                      case .tracking = self.mood, self.facing == nil, !self.transitioning else { return }
-                self.showStatic(Self.neutralName)
-                self.scheduleBlink()
+        if !eyes.isHidden, let closed = CatTransitionLibrary.closedEyes {
+            // 눈 레이어만 감은 눈으로 바꾼다 — 머리 방향과 무관하게 깜빡일 수 있다.
+            // (정면 전용 그림 cat-doze1 을 쓰면 옆을 볼 때 고개가 정면으로 튀었다 돌아온다.)
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            eyes.contents = closed
+            CATransaction.commit()
+            scheduleBlinkTimer(after: blinkFrame) { cat in
+                CATransaction.begin()
+                CATransaction.setDisableActions(true)
+                cat.eyes.contents = CatTransitionLibrary.eyes
+                CATransaction.commit()
+                cat.scheduleBlink()
             }
+        } else if facing == nil {
+            // 눈이 그림에 포함된 정면 정지 포즈.
+            showStatic("cat-doze1")
+            scheduleBlinkTimer(after: blinkFrame) { cat in
+                if case .tracking = cat.mood, cat.facing == nil, !cat.transitioning {
+                    cat.showStatic(Self.neutralName)
+                }
+                cat.scheduleBlink()   // 도중에 움직였어도 다음 깜빡임은 이어진다.
+            }
+        } else {
+            scheduleBlink()
         }
     }
 
     // MARK: idle — 눈 감기 → 잠
 
-    private func restartTimer(after delay: TimeInterval) {
+    /// 커서가 움직였다. 이벤트마다 타이머를 새로 만들지 않고 시각만 기록한다 — 이미 "움직임 후
+    /// dozeDelay" 타이머가 있으면 그 타이머가 깨어났을 때 남은 시간만큼 다시 기다린다.
+    private func noteActivity() {
+        lastActivity = CACurrentMediaTime()
+        guard !(idleTimerWaitsForActivity && timer != nil) else { return }
+        restartTimer(after: dozeDelay, waitsForActivity: true)
+    }
+
+    private func restartTimer(after delay: TimeInterval, waitsForActivity: Bool = false) {
         timer?.invalidate()
         idleGeneration += 1
+        idleTimerWaitsForActivity = waitsForActivity
         let generation = idleGeneration
         timer = Timer.scheduledTimer(withTimeInterval: delay, repeats: false) { [weak self] _ in
             Task { @MainActor in
                 guard let self, self.idleGeneration == generation else { return }
+                if self.idleTimerWaitsForActivity {
+                    let remaining = self.dozeDelay - (CACurrentMediaTime() - self.lastActivity)
+                    if remaining > 0.01 {
+                        self.restartTimer(after: remaining, waitsForActivity: true)
+                        return
+                    }
+                }
+                self.timer = nil
+                self.idleTimerWaitsForActivity = false
                 self.advanceIdle()
             }
         }

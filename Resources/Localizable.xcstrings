@@ -601,12 +601,12 @@
         }
       }
     },
-    "Include at least one of ⌘, ⌃, or ⌥ (keys without modifiers conflict with normal typing).": {
+    "Include ⌘ or ⌃. Combinations of only ⌥ and ⇧ type characters in other apps.": {
       "localizations": {
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "⌘·⌃·⌥ 중 하나 이상을 포함해야 합니다 (수정키 없는 키는 일반 입력과 충돌)."
+            "value": "⌘ 또는 ⌃ 를 포함해야 합니다. ⌥·⇧ 만 쓴 조합은 다른 앱에서 문자 입력에 쓰입니다."
           }
         }
       }
@@ -1487,6 +1487,36 @@
           "stringUnit": {
             "state": "translated",
             "value": "시스템 설정 → 개인정보 보호 및 보안 → 손쉬운 사용을 열어 주세요."
+          }
+        }
+      }
+    },
+    "This window is in full screen. Exit full screen to move or resize it.": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "전체 화면 상태인 창입니다. 전체 화면을 끝낸 뒤 이동하거나 크기를 바꾸세요."
+          }
+        }
+      }
+    },
+    "The privacy policy couldn’t be loaded. Contact hgpark@goldenrabbit.co.kr for a copy.": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "개인정보 처리방침을 불러오지 못했습니다. hgpark@goldenrabbit.co.kr 로 문의해 주세요."
+          }
+        }
+      }
+    },
+    "Done": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "완료"
           }
         }
       }

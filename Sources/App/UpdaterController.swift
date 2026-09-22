@@ -48,7 +48,22 @@ final class UpdaterController: NSObject, SPUUpdaterDelegate {
 
     /// Sparkle의 표준 오류창이 닫힌 뒤 실패 상태를 보존한다. 다음 메뉴 실행은 위의
     /// 새 컨트롤러 경로를 사용하므로 앱을 재설치하지 않고 다시 시도할 수 있다.
+    /// "새 버전 없음"·사용자 설치 취소도 이 콜백으로 오지만 실패가 아니다.
     func updater(_ updater: SPUUpdater, didAbortWithError error: Error) {
+        guard !Self.isBenign(error) else { return }
         lastFailure = error
+    }
+
+    /// 확인 주기가 오류 없이(또는 무해한 결과로) 끝나면 이전 실패 표시를 지운다.
+    func updater(_ updater: SPUUpdater, didFinishUpdateCycleFor updateCheck: SPUUpdateCheck, error: Error?) {
+        if error == nil || error.map(Self.isBenign) == true { lastFailure = nil }
+    }
+
+    nonisolated static func isBenign(_ error: Error) -> Bool {
+        let error = error as NSError
+        guard error.domain == SUSparkleErrorDomain else { return false }
+        return error.code == Int(SUError.noUpdateError.rawValue)
+            || error.code == Int(SUError.installationCanceledError.rawValue)
+            || error.code == Int(SUError.installationAuthorizeLaterError.rawValue)
     }
 }

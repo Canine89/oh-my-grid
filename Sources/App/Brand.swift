@@ -5,6 +5,10 @@ enum Brand {
     static let name = "oh-my-grid"
     static var tagline: String { String(localized: "Snap windows to a grid with a right-click while dragging") }
 
+    static let contactURL = URL(string: "mailto:hgpark@goldenrabbit.co.kr")!
+    /// 공개 배포 저장소의 릴리스 목록(버전별 변경 사항). 소스 저장소는 비공개다.
+    static let releaseNotesURL = URL(string: "https://github.com/Canine89/oh-my-grid-releases/releases")!
+
     /// 브랜드 컬러 (그리드 하이라이트/강조).
     static let accent = NSColor(srgbRed: 0.20, green: 0.55, blue: 0.96, alpha: 1)
 

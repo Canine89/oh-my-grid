@@ -201,7 +201,9 @@ final class GridOverlayView: NSView {
     func startCat() {
         stopCat()
         guard !previewOnly else { return }
-        let center = localPoint(fromCG: CGPoint(x: displayBounds.midX, y: displayBounds.midY))
+        // 사용 영역 높이가 홀수면 중앙이 .5pt 에 걸린다 → 1x 화면에서 도트가 반 픽셀씩 번진다.
+        let middle = localPoint(fromCG: CGPoint(x: displayBounds.midX, y: displayBounds.midY))
+        let center = CGPoint(x: middle.x.rounded(), y: middle.y.rounded())
         cat.start(center: center, contentsScale: window?.backingScaleFactor ?? 2)
         // Only the active grid polls the cursor. This also covers ordinary mouse
         // movement without widening/reinstalling the global input event tap.

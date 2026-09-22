@@ -31,6 +31,8 @@ final class MenuBarController: NSObject, NSMenuDelegate {
     }
 
     private func buildMenu() {
+        // VoiceOver 가 읽는 상태 아이템 이름도 표시 언어를 따른다.
+        statusItem.button?.image?.accessibilityDescription = String(localized: "\(Brand.name) grid")
         let menu = NSMenu()
         menu.delegate = self
         let header = NSMenuItem(title: "\(Brand.name) · \(Brand.tagline)", action: nil, keyEquivalent: "")

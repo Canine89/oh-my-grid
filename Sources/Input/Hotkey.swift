@@ -1,4 +1,5 @@
 import AppKit
+import Carbon.HIToolbox
 import CoreGraphics
 
 /// 단축키 수정키 집합(저장·표시·매칭에 공통으로 쓰는 내부 표현).
@@ -97,9 +98,11 @@ struct Hotkey: Hashable, Codable {
     // MARK: 검증 (시스템·기본 단축키 차단)
 
     /// 설정 불가 사유(없으면 nil). 수정키 최소조건 + 예약 단축키 목록으로 막는다.
+    /// ⌥·⇧ 만 쓴 조합은 다른 앱의 문자 입력이다(⌥L = 독일어 배열의 @, ⌥E = 악센트). 단축키가
+    /// 전역으로 소비되므로 ⌘ 나 ⌃ 가 반드시 있어야 한다.
     var validationError: String? {
-        if mods.isEmpty || mods == [.shift] {
-            return String(localized: "Include at least one of ⌘, ⌃, or ⌥ (keys without modifiers conflict with normal typing).")
+        if !mods.contains(.command) && !mods.contains(.control) {
+            return String(localized: "Include ⌘ or ⌃. Combinations of only ⌥ and ⇧ type characters in other apps.")
         }
         if Hotkey.reserved.contains(self) {
             return String(localized: "This is a macOS system or standard app shortcut and can’t be used.")
@@ -124,7 +127,36 @@ struct Hotkey: Hashable, Codable {
     ]
 
     static func keyName(_ code: Int) -> String {
-        keyNames[code] ?? String(localized: "Key \(code)")
+        if isCharacterKey(code), let name = layoutCharacter(code) { return name }
+        return keyNames[code] ?? String(localized: "Key \(code)")
+    }
+
+    /// 문자 키(글자·숫자·기호). 매칭은 물리 키코드라서, 이름은 현재 자판 배열에서 그 키가 내는
+    /// 글자로 보여 줘야 AZERTY·Dvorak 사용자도 표시와 실제 키가 일치한다.
+    private static func isCharacterKey(_ code: Int) -> Bool {
+        (0...50).contains(code) && ![36, 48, 49].contains(code)
+    }
+
+    /// 현재 ASCII 자판(한글 입력 중이어도 단축키가 쓰는 배열) 기준으로 키코드가 내는 글자.
+    private static func layoutCharacter(_ code: Int) -> String? {
+        guard let source = TISCopyCurrentASCIICapableKeyboardLayoutInputSource()?.takeRetainedValue(),
+              let raw = TISGetInputSourceProperty(source, kTISPropertyUnicodeKeyLayoutData) else { return nil }
+        let data = Unmanaged<CFData>.fromOpaque(raw).takeUnretainedValue() as Data
+        return data.withUnsafeBytes { buffer -> String? in
+            guard let layout = buffer.baseAddress?.assumingMemoryBound(to: UCKeyboardLayout.self) else { return nil }
+            var deadKeys: UInt32 = 0
+            var length = 0
+            var chars = [UniChar](repeating: 0, count: 4)
+            let status = UCKeyTranslate(layout, UInt16(code), UInt16(kUCKeyActionDisplay), 0,
+                                        UInt32(LMGetKbdType()), OptionBits(kUCKeyTranslateNoDeadKeysMask),
+                                        &deadKeys, chars.count, &length, &chars)
+            guard status == noErr, length > 0 else { return nil }
+            let name = String(utf16CodeUnits: chars, count: length).uppercased()
+            guard name.count == 1, let scalar = name.unicodeScalars.first,
+                  !CharacterSet.whitespacesAndNewlines.contains(scalar),
+                  !CharacterSet.controlCharacters.contains(scalar) else { return nil }
+            return name
+        }
     }
 
     // MARK: 예약 단축키 (리서치 기반)

@@ -16,9 +16,14 @@
 
 사용: python3 scripts/build-cat-sprites.py
 """
-import json, os
+import json, os, sys
 import numpy as np
 from PIL import Image
+
+# 앱은 이제 외곽선 버전(assets/cat-outlined-v9)을 쓴다. 이 스크립트는 옛 cats-128-dot 그림으로
+# Resources/Assets.xcassets/Cat 을 덮어써 정적 포즈와 전환 atlas 가 서로 다른 그림이 된다.
+if "--legacy-overwrite" not in sys.argv:
+    sys.exit("✗ 옛 스프라이트로 현재 고양이 에셋을 덮어씁니다. 정말 필요하면 --legacy-overwrite 를 붙이세요.")
 
 SRC = "assets/cats-128-dot"
 OUT = "Resources/Assets.xcassets/Cat"

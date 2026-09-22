@@ -32,7 +32,10 @@ require(len(public_key) == 32, 'Sparkle Ed25519 public key missing or invalid')
 resources = contents / 'Resources'
 require((resources / 'ko.lproj' / 'Localizable.strings').is_file(), 'Korean localization missing')
 binary = contents / 'MacOS' / info['CFBundleExecutable']
-require(b'https://github.com/Canine89/oh-my-grid/blob/main/PRIVACY.md' in binary.read_bytes(), 'Privacy URL missing')
+privacy = resources / 'PRIVACY.md'
+require(privacy.is_file() and b'Privacy Policy' in privacy.read_bytes(), 'Bundled privacy policy missing')
+# The source repository is private: any link into it is a 404 for customers.
+require(b'github.com/Canine89/oh-my-grid/' not in binary.read_bytes(), 'Link into the private source repository')
 links = subprocess.check_output(['otool', '-L', str(binary)], text=True)
 require('Sparkle.framework' in links, 'Sparkle updater not linked')
 require((contents / 'Frameworks' / 'Sparkle.framework').is_dir(), 'Sparkle framework not embedded')

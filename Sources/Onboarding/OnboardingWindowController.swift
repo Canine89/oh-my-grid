@@ -68,8 +68,16 @@ final class OnboardingWindowController: NSObject, NSWindowDelegate {
             MainActor.assumeIsolated { self?.handleSnap(note) }
         })
         observers.append(nc.addObserver(forName: .appLanguageChanged, object: nil, queue: .main) { [weak self] _ in
-            // 본문은 LocalizedRoot 가 다시 그린다. 창 제목만 여기서.
-            MainActor.assumeIsolated { self?.window?.title = String(localized: "Getting Started with \(Brand.name)") }
+            // 본문은 LocalizedRoot 가 다시 그린다. 창 제목과 언어 카드 선택 표시만 여기서.
+            MainActor.assumeIsolated {
+                self?.window?.title = String(localized: "Getting Started with \(Brand.name)")
+                let language = LanguageManager.shared.language
+                if self?.model?.language != language { self?.model?.language = language }
+            }
+        })
+        observers.append(nc.addObserver(forName: .gridSettingsChanged, object: nil, queue: .main) { [weak self] _ in
+            // 설정 창에서 바꾼 값을 마침 화면에 반영(가이드에서 직접 고른 값은 유지).
+            MainActor.assumeIsolated { self?.model?.syncFromSettings() }
         })
         if !AccessibilityPermission.isGranted { startPermissionPoll() }
     }

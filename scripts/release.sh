@@ -206,16 +206,19 @@ SIGNATURE="$("$SIGN_UPDATE" "${ACCOUNT_ARGS[@]}" -p "$ZIP")"
 ZIP_URL="https://github.com/$RELEASE_REPO/releases/download/v$VERSION/oh-my-grid-$VERSION.zip"
 PUBDATE="$(date -u "+%a, %d %b %Y %H:%M:%S +0000")"
 
-# 릴리스 노트: CHANGELOG.md 의 "## <버전>" 섹션을 읽어 양쪽(appcast/GitHub)에 보여준다.
-NOTES_MD=""
-if [ -f CHANGELOG.md ]; then
-  NOTES_MD="$(awk -v v="$VERSION" '$0 ~ ("^## " v "( |$)"){f=1;next} /^## /{f=0} f' CHANGELOG.md)"
+# 릴리스 노트: CHANGELOG.en.md(영어)·CHANGELOG.md(한국어)의 "## <버전>" 섹션을 읽는다.
+# 앱 기본 언어가 영어라 appcast 에 두 언어를 xml:lang 으로 넣는다 — Sparkle 이 사용자 언어에 맞는 쪽을 고른다.
+NOTES="scripts/release-notes.py"
+NOTES_EN_MD="$(python3 "$NOTES" section CHANGELOG.en.md "$VERSION" || true)"
+NOTES_KO_MD="$(python3 "$NOTES" section CHANGELOG.md "$VERSION" || true)"
+if [ -z "$NOTES_EN_MD" ]; then
+  echo "  ⚠️ CHANGELOG.en.md 에 $VERSION 항목이 없어 기본 문구를 씁니다."
+  NOTES_EN_MD="- Improvements and bug fixes."
 fi
-[ -n "$NOTES_MD" ] || NOTES_MD="- 개선 및 버그 수정"
-# appcast 용 HTML (불릿 → <li>, XML 특수문자 이스케이프)
-NOTES_HTML="$(printf '%s\n' "$NOTES_MD" \
-  | sed -e 's/&/\&amp;/g' -e 's/</\&lt;/g' -e 's/>/\&gt;/g' \
-  | awk 'BEGIN{print "<ul>"} {line=$0; sub(/^[[:space:]]*[-*][[:space:]]+/,"",line); if(line!="") print "<li>"line"</li>"} END{print "</ul>"}')"
+[ -n "$NOTES_KO_MD" ] || NOTES_KO_MD="- 개선 및 버그 수정"
+# appcast 용 HTML(굵게·코드·하위 목록 변환, HTML 이스케이프).
+NOTES_EN_HTML="$(printf '%s\n' "$NOTES_EN_MD" | python3 "$NOTES" html)"
+NOTES_KO_HTML="$(printf '%s\n' "$NOTES_KO_MD" | python3 "$NOTES" html)"
 
 cat > "$APPCAST" <<XML
 <?xml version="1.0" encoding="utf-8"?>
@@ -223,16 +226,18 @@ cat > "$APPCAST" <<XML
   <channel>
     <title>oh-my-grid</title>
     <link>https://raw.githubusercontent.com/$RELEASE_REPO/main/appcast.xml</link>
-    <description>oh-my-grid 업데이트</description>
-    <language>ko</language>
+    <description>oh-my-grid updates</description>
+    <language>en</language>
     <item>
       <title>$VERSION</title>
       <pubDate>$PUBDATE</pubDate>
       <sparkle:version>$BUILD</sparkle:version>
       <sparkle:shortVersionString>$VERSION</sparkle:shortVersionString>
       <sparkle:minimumSystemVersion>$MINOS</sparkle:minimumSystemVersion>
-      <description><![CDATA[<h2>oh-my-grid $VERSION</h2>
-$NOTES_HTML]]></description>
+      <description xml:lang="en"><![CDATA[<h2>oh-my-grid $VERSION</h2>
+$NOTES_EN_HTML]]></description>
+      <description xml:lang="ko"><![CDATA[<h2>oh-my-grid $VERSION</h2>
+$NOTES_KO_HTML]]></description>
       <enclosure url="$ZIP_URL" type="application/octet-stream" $SIG_ATTRS />
     </item>
   </channel>
@@ -249,12 +254,18 @@ if [ "$PUBLISH" = "1" ]; then
   fi
   git push
   NOTES_FILE="$DIST/release-notes.md"
-  # $NOTES_MD 를 넣어야 해서 heredoc 을 따옴표로 막을 수 없다 →
+  # $NOTES_EN_MD/$NOTES_KO_MD 를 넣어야 해서 heredoc 을 따옴표로 막을 수 없다 →
   # 본문에 백틱을 쓰면 명령으로 실행된다(1.10.0 에서 실제로 단어가 사라졌다).
   cat > "$NOTES_FILE" <<NOTES
-$NOTES_MD
+$NOTES_EN_MD
+
+Open the downloaded .dmg and drag **oh-my-grid** to the Applications folder.
+If it is already installed, the app updates itself.
 
 ---
+
+$NOTES_KO_MD
+
 내려받은 .dmg 를 열고 **oh-my-grid** 를 Applications 폴더로 드래그하세요.
 이미 설치했다면 앱이 자동으로 업데이트합니다.
 NOTES
