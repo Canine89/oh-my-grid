@@ -3,6 +3,10 @@
 English release notes shown in the update dialog. The Korean history is in `CHANGELOG.md`.
 Each release needs a `## <version>` section in both files.
 
+## 1.11.1
+
+- Removed the cat-paw pointer from grid mode. The standard pointer stays visible while the grid is open.
+
 ## 1.11.0
 
 - **In grid mode the pointer becomes a cat paw.** It grips and releases while you drag, and follows the Accessibility pointer size and Reduce Motion settings.

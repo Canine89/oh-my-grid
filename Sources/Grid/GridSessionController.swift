@@ -140,10 +140,7 @@ final class GridSessionController {
             case .success(let snapshot):
                 self.targetWindow = snapshot.element
                 if self.commitWhenReady { self.commitPending() }
-                else {
-                    self.overlay?.fadeIn()
-                    PawCursorController.shared.start()
-                }
+                else { self.overlay?.fadeIn() }
             case .failure(let error):
                 self.cancel()
                 PermissionNotice.show(text: error.message)
@@ -155,7 +152,6 @@ final class GridSessionController {
     /// 무장 중 마우스 이동 시 호출 — 선택 셀 블록 갱신. (창은 건드리지 않음)
     func update(to point: CGPoint) {
         guard isArmed else { return }
-        PawCursorController.shared.updatePosition()
         current = ScreenGeometry.cell(at: point,
                                       bounds: displayBounds,
                                       cols: Settings.shared.columns,
@@ -414,7 +410,6 @@ final class GridSessionController {
     }
 
     private func teardownOverlay() {
-        PawCursorController.shared.stop()
         watchdog?.invalidate()
         watchdog = nil
         overlay?.gridView.stopCat()   // 졸음 타이머를 먼저 내린다(오버레이가 사라진 뒤 돌면 안 됨).

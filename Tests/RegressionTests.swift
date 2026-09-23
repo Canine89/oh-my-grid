@@ -278,24 +278,6 @@ struct RegressionTests {
         expect(CatCompanion.annoyReleaseRadius <= CatCompanion.headRadius, "해제 반경이 머리를 넘지 않음")
         expect(CatCompanion.centerDeadZone < CatCompanion.annoyRadius, "데드존이 짜증 반경보다 좁아야 함")
 
-        var paw = PawCursorAnimation(durations: [0.06, 0.12, 0.12, 0.18])
-        expect(paw.frame(at: 0, moved: false, reduceMotion: false) == 0, "paw rests open")
-        expect(paw.startedAt == nil, "stationary paw does not run a cycle")
-        expect(paw.frame(at: 1, moved: true, reduceMotion: false) == 0, "movement starts open")
-        expect(paw.frame(at: 1.08, moved: true, reduceMotion: false) == 1, "further motion does not restart grip")
-        expect(paw.frame(at: 1.20, moved: false, reduceMotion: false) == 2, "release continues after pointer stops")
-        expect(paw.frame(at: 1.55, moved: false, reduceMotion: false) == 0 && paw.startedAt == nil,
-               "completed paw cycle settles open")
-        _ = paw.frame(at: 2, moved: true, reduceMotion: false)
-        _ = paw.frame(at: 2.50, moved: true, reduceMotion: false)
-        expect(paw.startedAt == 2.50, "continuous movement starts next cycle without a backlog")
-        expect(paw.frame(at: 2.58, moved: true, reduceMotion: true) == 0 && paw.startedAt == nil,
-               "reduce motion restores static open paw")
-        _ = paw.frame(at: 3, moved: true, reduceMotion: false)
-        paw.reset()
-        expect(paw.frame(at: 3.2, moved: false, reduceMotion: false) == 0 && paw.startedAt == nil,
-               "cancelled session has no leftover animation")
-
         // 탭이 꺼진 사이 up 을 놓쳤으면 새 down 이 그 버튼의 남은 소비 상태를 지운다.
         var stale = ConsumedMouseButtons()
         stale.recordDown(.left)

@@ -19,7 +19,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         menuBar = MenuBarController()
         // Decode the cat atlas at startup, never in the input event callback.
         CatCompanion.loadSpritesIfNeeded()
-        _ = PawCursorController.shared
         NotificationCenter.default.addObserver(forName: .appLanguageChanged, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.setupMainMenu() }
         }
