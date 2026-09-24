@@ -22,7 +22,8 @@
 </div>
 <script>
 // 캐릭터 목록: id → 아트 디렉터리. ?char=<id> 로 고른다(없으면 첫 캐릭터).
-const CHARACTERS = { hoodie: "character-gaze-v1", sweater: "character-gaze-girl" };
+const CHARACTERS = { hoodie: "character-gaze-v1", sweater: "character-gaze-girl", rei: "character-gaze-rei",
+                     cindy: "character-gaze-cindy", jini: "character-gaze-jini", toynbee: "character-gaze-toynbee" };
 const CHAR = new URLSearchParams(location.search).get("char") in CHARACTERS
   ? new URLSearchParams(location.search).get("char") : Object.keys(CHARACTERS)[0];
 const DIR = CHARACTERS[CHAR];

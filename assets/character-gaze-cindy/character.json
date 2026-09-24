@@ -1,0 +1,14 @@
+{
+  "id": "cindy",
+  "name": {
+    "en": "Cindy",
+    "ko": "신디"
+  },
+  "reference": "reference.png",
+  "description": "The character from the attached reference: a small soft matte clay/felt figure with short vivid cobalt-blue hair with choppy bangs, a cream-colored face, small round cream ears and thin round black glasses. Keep the exact same clay material, colors, proportions and soft studio lighting from the reference.",
+  "face": "thin round black glasses exactly like the reference, with two OPEN tall black glossy clay oval eyes (no whites) inside the lenses, and two soft round pink blush cheeks just below the glasses. No mouth, no nose, no eyebrows.",
+  "layout": {
+    "headSize": 0.66,
+    "headTop": 0.17
+  }
+}

@@ -1,0 +1,14 @@
+{
+  "id": "toynbee",
+  "name": {
+    "en": "Toynbee",
+    "ko": "토인비"
+  },
+  "reference": "reference.png",
+  "description": "The character from the attached reference: a small soft matte clay/felt figure with messy short black hair, a cream-colored face and small round cream ears. Keep the exact same clay material, colors, proportions and soft studio lighting from the reference.",
+  "face": "two tall black glossy clay oval eyes (no whites) and two soft pink blush cheeks with a few small diagonal hatch lines, exactly like the reference face. No mouth, no nose, no eyebrows.",
+  "layout": {
+    "headSize": 0.66,
+    "headTop": 0.17
+  }
+}

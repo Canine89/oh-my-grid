@@ -84,10 +84,11 @@ def normalize_head(im: Image.Image, *others: Image.Image) -> list:
     return result
 
 
-def extract_eye(sheet: Image.Image, box, pad=10) -> Image.Image:
+def extract_eye(sheet: Image.Image, box, pad=10, comp: np.ndarray = None) -> Image.Image:
     """피부 위의 눈을 알파가 있는 스프라이트로 떼어낸다(가장자리 그림자 포함).
 
     피부색 S 위에 전경 F 가 알파 a 로 얹혔다고 보고, 휘도로 a 를 구한 뒤 F 를 역산한다.
+    comp(전체 그림 크기의 눈 마스크, 속눈썹 포함)가 있으면 그것을 눈 몸체로 쓴다.
     """
     x0, y0, x1, y1 = box
     crop = np.asarray(sheet.crop((x0 - pad, y0 - pad, x1 + pad, y1 + pad)).convert("RGB")).astype(float)
@@ -96,8 +97,10 @@ def extract_eye(sheet: Image.Image, box, pad=10) -> Image.Image:
     ring[4:-4, 4:-4] = False
     skin = np.median(crop[ring], axis=0)
     skin_l = skin @ [0.299, 0.587, 0.114]
-    core = lum < (skin_l + lum.min()) / 2
-    core = largest_component(core)
+    if comp is not None:
+        core = np.pad(comp, pad)[y0:y1 + 2 * pad, x0:x1 + 2 * pad]
+    else:
+        core = largest_component(lum < (skin_l + lum.min()) / 2)
     eye_l = np.percentile(lum[core], 20)
     alpha = np.clip((skin_l - lum) / (skin_l - eye_l), 0, 1)
     solid = ~dilate(~core, 1)  # 테두리 1px 안쪽은 완전 불투명(클레이 하이라이트가 비치지 않게)
@@ -117,46 +120,114 @@ def extract_eye(sheet: Image.Image, box, pad=10) -> Image.Image:
     return out.crop(out.getbbox())
 
 
+def components(mask: np.ndarray, min_size: int) -> list:
+    """크기 순 연결 영역들(min_size 이상)."""
+    out, remaining = [], mask.copy()
+    while True:
+        c = largest_component(remaining)
+        if c.sum() < min_size:
+            return out
+        out.append(c)
+        remaining &= ~c
+
+
 def face_mask(im: Image.Image) -> np.ndarray:
-    """앞머리 아래 피부 영역(가장 큰 크림색 덩어리)."""
+    """피부 영역. 가장 큰 크림색 덩어리 + 안경테 등으로 갈라진 다른 피부 덩어리(안경알 안쪽)."""
     a = np.asarray(im).astype(int)
     r, b, al = a[..., 0], a[..., 2], a[..., 3]
-    return largest_component((al > 200) & (r > 170) & (r - b > 8) & (r - b < 60))
+    skin = (al > 200) & (r > 170) & (r - b > 8) & (r - b < 60) & (b < 232)
+    parts = components(skin, 150)
+    return np.logical_or.reduce(parts) if parts else skin
 
 
-def find_eye_blobs(ref: Image.Image) -> list:
-    """눈을 그려 넣은 머리에서 두 눈의 픽셀 영역. 어두운 덩어리 중 둘레가 대부분 피부인 것(앞머리는 제외)."""
+def find_eye_blobs(ref: Image.Image, lashes: bool = False) -> list:
+    """눈을 그려 넣은 머리에서 두 눈의 픽셀 영역(속눈썹 포함).
+
+    눈 = 얼굴 피부(가장 큰 피부 덩어리들)에 둘러싸인 어두운 세로 덩어리. 머리핀·안경테·수염처럼
+    피부 밖이거나 가로로 긴 것은 제외한다. 속눈썹이 붙어 뚱뚱해진 덩어리는 가장 어두운 핵으로 모양을 본다.
+    """
     a = np.asarray(ref).astype(float)
     lum = a[..., :3] @ [0.299, 0.587, 0.114]
     r, b = a[..., 0], a[..., 2]
-    skin = (a[..., 3] > 200) & (r > 170) & (r - b > 8) & (r - b < 60)
-    remaining = (lum < 90) & (a[..., 3] > 200)
+    skin = (a[..., 3] > 200) & (r > 170) & (r - b > 8) & (r - b < 60) & (b < 232)
+    # 얼굴 = 가장 큰 피부 덩어리를 조금 넓힌 영역의 구멍 메움. 가장자리의 먼 쪽 눈도 들어오고,
+    # 머리카락 위의 머리핀 같은 흰·검 장식은 얼굴 밖이라 빠진다.
+    # 안경테가 피부를 나누면 안경알 안쪽 피부도 얼굴이다: 가장 큰 덩어리와 가까운(안경테 두께 이내) 조각을 합친다.
+    parts = components(skin, 150)
+    face = parts[0] if parts else skin
+    for part in parts[1:]:
+        if (dilate(part, 14) & face).any():
+            face = face | part
+    face_hull = fill_holes(dilate(face, 6))
+    dark = (lum < 90) & (a[..., 3] > 200)
     comps = []
-    for _ in range(12):
-        c = largest_component(remaining)
-        if c.sum() < 60:
-            break
-        remaining &= ~c
+    for c in components(dark & face_hull, 60):
         ring = dilate(c, 3) & ~c
+        if skin[ring].mean() < 0.55:
+            continue
         ys, xs = np.nonzero(c)
-        tall = (ys.max() - ys.min() + 1) >= 1.2 * (xs.max() - xs.min() + 1)  # 가로로 긴 입은 제외
-        if skin[ring].mean() > 0.6 and tall:
+        core = c & (lum < np.percentile(lum[c], 40))
+        cy, cx = np.nonzero(core) if core.sum() > 20 else (ys, xs)
+        body_h, body_w = cy.max() - cy.min() + 1, cx.max() - cx.min() + 1
+        if body_h >= 1.2 * body_w:
             comps.append(c)
-        if len(comps) == 2:
-            break
+    # 가장 큰 두 개를 가로 순서로
+    comps = sorted(comps, key=lambda c: -c.sum())[:2]
     if len(comps) < 2:
         raise RuntimeError(f"눈 두 개를 찾지 못했다({len(comps)}개)")
-    return comps
+    # 속눈썹이 있는 캐릭터만(character.json "eyelashes": true). 앞머리가 눈 바로 위에 있으면 머리카락 끝을 속눈썹으로 착각한다.
+    return [attach_lashes(c, dark) for c in comps] if lashes else comps
+
+
+def fill_holes(mask: np.ndarray) -> np.ndarray:
+    """마스크 안의 구멍(눈·입 자리)을 메운다: 가장자리에서 닿지 않는 바깥 영역을 채운다."""
+    outside = np.zeros_like(mask)
+    h, w = mask.shape
+    stack = [(y, x) for y in (0, h - 1) for x in range(w) if not mask[y, x]] + \
+            [(y, x) for x in (0, w - 1) for y in range(h) if not mask[y, x]]
+    for y, x in stack:
+        outside[y, x] = True
+    while stack:
+        y, x = stack.pop()
+        for ny, nx in ((y + 1, x), (y - 1, x), (y, x + 1), (y, x - 1)):
+            if 0 <= ny < h and 0 <= nx < w and not mask[ny, nx] and not outside[ny, nx]:
+                outside[ny, nx] = True
+                stack.append((ny, nx))
+    return ~outside
+
+
+def attach_lashes(eye: np.ndarray, dark: np.ndarray) -> np.ndarray:
+    """눈 위쪽에 붙은 속눈썹 획을 눈에 합친다(눈과 함께 움직이고, 머리 그림에서도 같이 지워진다).
+
+    눈 주변 창 안에서 창 가장자리에 닿지 않는 작은 어두운 조각만 고른다 — 창 밖으로 이어지는 앞머리·안경테는 제외.
+    볼 수염·입처럼 눈 아래에 있는 것은 제외한다.
+    """
+    ys, xs = np.nonzero(eye)
+    h = ys.max() - ys.min() + 1
+    reach = max(2, round(0.28 * h))
+    y0, y1 = max(0, ys.min() - reach - 2), min(eye.shape[0], ys.max() + reach + 3)
+    x0, x1 = max(0, xs.min() - reach - 2), min(eye.shape[1], xs.max() + reach + 3)
+    near = dilate(eye, reach)[y0:y1, x0:x1]
+    window = (dark & ~eye)[y0:y1, x0:x1]
+    out = eye.copy()
+    for piece in components(window, 3):
+        py, px = np.nonzero(piece)
+        touches_edge = py.min() == 0 or px.min() == 0 or py.max() == piece.shape[0] - 1 or px.max() == piece.shape[1] - 1
+        above = py.mean() + y0 < ys.mean()
+        small = piece.sum() < 0.35 * eye.sum()  # 속눈썹 획은 눈보다 훨씬 작다(옆 눈·수염 덩어리 제외)
+        if not touches_edge and above and small and (piece & near).any():
+            out[y0:y1, x0:x1] |= piece
+    return out
 
 
 def hair_mask(ref: Image.Image, eyes: list) -> np.ndarray:
-    """눈을 뺀 어두운 영역(머리카락). 눈 자리를 지울 때 머리카락까지 피부색으로 번지지 않게 한다."""
+    """눈을 뺀 어두운 영역(머리카락·안경테·수염 등). 눈 자리를 지울 때 이것들까지 피부색으로 번지지 않게 한다."""
     a = np.asarray(ref).astype(float)
     dark = ((a[..., :3] @ [0.299, 0.587, 0.114]) < 110) & (a[..., 3] > 200)
-    return largest_component(dark & ~dilate(eyes[0] | eyes[1], 2))
+    return dark & ~dilate(eyes[0] | eyes[1], 2)
 
 
-def inpaint(im: Image.Image, mask: np.ndarray, iters: int = 600) -> Image.Image:
+def inpaint(im: Image.Image, mask: np.ndarray, iters: int = 600, protect: np.ndarray = None) -> Image.Image:
     """mask 영역을 주변 색으로 메운다(확산). 매끈한 클레이 피부라 눈 자리가 티 나지 않는다.
 
     머리 윤곽 밖의 투명 픽셀은 색 값이 검정이라 섞으면 얼룩이 생기므로 불투명도로 가중해 평균한다.
@@ -165,7 +236,9 @@ def inpaint(im: Image.Image, mask: np.ndarray, iters: int = 600) -> Image.Image:
     a = np.asarray(im).astype(float).copy()
     rgb, alpha = a[..., :3], a[..., 3] / 255
     known = np.where(mask, 0.0, alpha)
-    seed = ~mask & dilate(mask, 3) & (alpha > 0.9)
+    if protect is not None:
+        known = np.where(protect, 0.0, known)  # 안경테·머리카락 색이 피부 메움에 섞이지 않게
+    seed = ~mask & dilate(mask, 3) & (alpha > 0.9) & (known > 0)
     rgb[mask] = rgb[seed].mean(axis=0)
     weight = np.where(mask, 1.0, known)
     for _ in range(iters):
@@ -285,16 +358,23 @@ def main():
     config = json.loads((art / "character.json").read_text())
     # 눈은 머리와 따로 움직이도록 레퍼런스에서 떼어낸 클레이 눈 스프라이트를 쓴다.
     # 레퍼런스에 얼굴이 여럿이면(캐릭터 시트) eyeBoxes 로 정면 눈 위치를 지정하고, 아니면 자동으로 찾는다.
-    sheet = Image.open((art / config["reference"]).resolve()).convert("RGBA")
+    # 기본은 모델이 그린 정면 얼굴(eyes-ref/head-center)에서 뗀다: 모든 포즈와 같은 그림체이고, 전신 레퍼런스의
+    # 손·옷 무늬에 속지 않으며, 눈 감은 표정의 레퍼런스도 처리된다. eyeSource: "reference" 면 레퍼런스에서 뗀다.
+    if config.get("eyeSource") == "reference" or config.get("eyeBoxes"):  # eyeBoxes 는 레퍼런스 좌표
+        sheet = Image.open((art / config["reference"]).resolve()).convert("RGBA")
+    else:
+        sheet = normalize_head(clean(Image.open(art / "eyes-ref/head-center.png")))[0]
     boxes = config.get("eyeBoxes")
-    if not boxes:
-        found = sorted(find_eye_blobs(sheet), key=lambda c: np.nonzero(c)[1].mean())
-        boxes = {}
+    if boxes:
+        eyes = {side: extract_eye(sheet, tuple(box)) for side, box in boxes.items()}
+    else:
+        found = sorted(find_eye_blobs(sheet, lashes=config.get("eyelashes", False)), key=lambda c: np.nonzero(c)[1].mean())
+        eyes = {}
         for side, c in zip(("left", "right"), found):
             ys, xs = np.nonzero(c)
-            boxes[side] = [int(xs.min()), int(ys.min()), int(xs.max()) + 1, int(ys.max()) + 1]
-        print("레퍼런스 눈 위치:", boxes)
-    eyes = {side: extract_eye(sheet, tuple(box)) for side, box in boxes.items()}
+            box = (int(xs.min()), int(ys.min()), int(xs.max()) + 1, int(ys.max()) + 1)
+            eyes[side] = extract_eye(sheet, box, comp=c)
+            print(f"레퍼런스 {side} 눈:", box)
     for side, eye in eyes.items():
         eye.save(out / f"eye-{side}.png")
     core = {k: np.mean([sprite_core_ratio(e)[k] for e in eyes.values()]) for k in ("w", "h")}
@@ -303,11 +383,12 @@ def main():
         # 머리 그림은 눈을 그려 넣은 그림에서 눈을 지워 만든다. 원래 눈 없는 머리를 쓰면 이미지 모델이 다시 그리며
         # 앞머리 모양이 조금 달라져서, 잰 눈 위치가 다른 앞머리 밑으로 들어가 잘린다(특히 먼 쪽 눈).
         ref = normalize_head(clean(Image.open(art / "eyes-ref" / f"head-{name}.png")))[0]
-        comps = find_eye_blobs(ref)
+        comps = find_eye_blobs(ref, lashes=config.get("eyelashes", False))
         # 클레이 눈은 피부에 옅은 그림자 테두리를 남기므로 넉넉히(8px) 지운다. 좁으면 눈 자리가 보조개처럼 남는다.
         # 얼굴 가장자리에 붙은 먼 쪽 눈은 머리카락 쪽으로 번진 어두운 가장자리도 함께 지운다.
-        erase = dilate(comps[0] | comps[1], 8) & ~hair_mask(ref, comps)
-        head = inpaint(ref, erase)
+        protect = hair_mask(ref, comps)
+        erase = dilate(comps[0] | comps[1], 8) & ~protect
+        head = inpaint(ref, erase, protect=protect)
         head.save(out / f"head-{name}.png")
         face = face_mask(head)
         # 눈은 이 마스크 안에만 그린다: 고개를 숙이거나 돌리면 앞머리·볼 뒤로 자연스럽게 가려진다

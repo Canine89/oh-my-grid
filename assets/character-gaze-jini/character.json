@@ -1,0 +1,15 @@
+{
+  "id": "jini",
+  "name": {
+    "en": "Jini",
+    "ko": "지니"
+  },
+  "reference": "reference.png",
+  "description": "The character from the attached reference: a small soft matte clay/felt figure with long straight mustard-yellow hair with side-swept bangs and a cream-colored face. Keep the exact same clay material, colors, proportions and soft studio lighting from the reference.",
+  "face": "two OPEN tall black glossy clay oval eyes (never winking, never closed) (no whites) each with three small eyelash flicks on the upper outer side, and three short black whisker lines on each cheek, exactly like the reference face. No mouth, no nose, no eyebrows, no blush.",
+  "layout": {
+    "headSize": 0.66,
+    "headTop": 0.17
+  },
+  "eyelashes": true
+}

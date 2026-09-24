@@ -21,7 +21,7 @@ Everything below was reached by user feedback on real runs; don't "simplify" bac
 | Menu | `MenuBarController.makeCharacterMenu()` → `Settings.companionCharacter` |
 | Debug window | `OH_MY_GRID_COMPANION_PREVIEW=1 [OH_MY_GRID_COMPANION_TOUR=1] [OH_MY_GRID_COMPANION_CHARACTER=<id>]` |
 
-Existing characters: `hoodie` (`assets/character-gaze-v1`, default), `sweater` (`assets/character-gaze-girl`).
+Existing characters (menu order = `Resources/CharacterGaze/Characters.json`): `hoodie` (`assets/character-gaze-v1`, default), `sweater` (`-girl`), `rei`, `cindy`, `jini`, `toynbee` (`assets/character-gaze-<id>`). Four full-body reference images at once took one parallel generation run (~18 calls each) plus a couple of single-part retries.
 
 ## Add a character
 
@@ -37,15 +37,17 @@ Existing characters: `hoodie` (`assets/character-gaze-v1`, default), `sweater` (
      "layout": {"headSize": 0.66, "headTop": 0.17}
    }
    ```
-   - If the reference shows several faces (a character sheet), add `"eyeBoxes": {"left": [x0,y0,x1,y1], "right": […]}` for the front-view eyes; otherwise eyes are found automatically.
-   - Mouth, blush, earrings stay baked into each head drawing and turn with the head. Only the eyes are separate.
+   - The eye sprite is cut from the model-drawn front face (`eyes-ref/head-center.png`), not from the reference: full-body references fool the detector (hands, clothing prints), and some references have closed/smiling eyes. `"eyeSource": "reference"` uses the reference instead; with a multi-face character sheet also give `"eyeBoxes": {"left": [x0,y0,x1,y1], "right": […]}` (only `hoodie` does).
+   - Describe the face the character **should have with open eyes**, even if the reference shows `^^` closed eyes; say "OPEN … (never winking, never closed)" if the model tends to wink.
+   - Mouth, blush, whiskers, glasses, earrings stay baked into each head drawing and turn with the head. Only the eyes (with their eyelash flicks) are separate.
 3. Put `OPENAI_API_KEY` / `OPENAI_IMAGE_MODEL` in `.env` (git-ignored). Run
    `python3 scripts/generate-character-gaze.py assets/character-gaze-<name>` — stages: front blank head → 8 directions from it → `eyes-ref/` (same heads with the face drawn in). About 18 calls.
 4. **Look at every image** (contact sheet) before building. Regenerate a single part with `… <part> --force`; move rejects to `rejected/`. Known failures:
    - eyes-ref that redraws the whole reference figure instead of the head (prompt now forbids it; retry);
    - a neck column under the chin on up-tilted heads (retry — the head must end at the jaw);
    - diagonals that barely tilt up/down (the direction prompts demand both rotations; retry);
-   - checkerboard painted into the background (requests use `background=transparent`).
+   - checkerboard painted into the background (requests use `background=transparent`);
+   - a winking or closed eye in one eyes-ref pose (build stops with "눈 두 개를 찾지 못했다") — regenerate that pose.
 5. `python3 scripts/build-character-gaze.py assets/character-gaze-<name> --app Resources/CharacterGaze`. It prints per-pose yaw/pitch and eye spacing; big jumps between poses mean a bad drawing.
 6. Add the id → folder to `CHARACTERS` in `assets/character-preview.html`, open it, and verify with real input (below). `Characters.json` (menu order) is updated by the export; the app needs no code change for a new character. Then `xcodegen generate`, `./scripts/test.sh`, build.
 
@@ -53,7 +55,9 @@ Existing characters: `hoodie` (`assets/character-gaze-v1`, default), `sweater` (
 
 - **Heads come from the eyed references.** Eye positions are measured on `eyes-ref/head-*.png`, and the eyes are then erased from that same image (alpha-weighted diffusion inpaint, 8px margin, hair protected). Using the separately generated blank head instead misplaces eyes, because the model redraws the bangs slightly differently each time — eyes end up under the hair.
 - **Eye geometry per pose is the model's drawing**: position, size and tilt of each eye, so the far eye is narrower and the eye line tilts on diagonals (anime 3/4-view rules). A sphere model is used **only** to keep the eye spacing consistent between poses; recomputing positions from the sphere made eyes float into the bangs.
-- **Eye sprite** is cut from the reference face (skin-colour alpha unmix, keeps the clay rim shadow) and rotated upright; per-pose tilt is applied at runtime.
+- **Eye detection** (`find_eye_blobs`): dark blobs inside the face hull (largest skin region plus skin pieces within a glasses-frame gap of it, holes filled), mostly ringed by skin, tall once lashes are ignored. This excludes hair clips (white is not skin), glasses frames, whiskers and mouths. With `"eyelashes": true` (rei, jini) small dark strokes just above an eye are merged as lashes and move/erase with it — leave it off for characters whose bangs sit right above the eyes (it grabbed hoodie's bang tips). When detection changes, render boxes on all 9 poses of **every** character before building — a fix for one character broke others twice.
+- **Eye sprite** is cut from the front face (skin-colour alpha unmix, keeps the clay rim shadow) and rotated upright; per-pose tilt is applied at runtime.
+- **Inpainting** never blends dark features (hair, glasses frames, whiskers) into the filled skin.
 - **Face mask** (skin region) clips the eyes, so they slide behind bangs when looking down.
 - Each pose's `node` = measured eye-centre displacement from the front pose; poses are chosen by *direction* of this space, not by name (generated diagonals often don't match their labels).
 

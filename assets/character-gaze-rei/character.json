@@ -1,0 +1,15 @@
+{
+  "id": "rei",
+  "name": {
+    "en": "Rei",
+    "ko": "레이"
+  },
+  "reference": "reference.png",
+  "description": "The character from the attached reference: a small soft matte clay/felt figure with short light pastel-blue bob hair with choppy bangs, two white oval hair clips with black centres on the left side of the hair, a cream-colored face and small round cream ears. Keep the exact same clay material, colors, proportions and soft studio lighting from the reference.",
+  "face": "two tall black glossy clay oval eyes (no whites) each with one tiny eyelash flick at the upper outer corner, a small thin black smiling mouth curve, and two soft round pink blush cheeks, exactly like the reference face. No nose, no eyebrows.",
+  "layout": {
+    "headSize": 0.66,
+    "headTop": 0.17
+  },
+  "eyelashes": true
+}
