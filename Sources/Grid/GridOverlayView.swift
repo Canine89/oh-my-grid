@@ -37,7 +37,7 @@ final class GridOverlayView: NSView {
     /// true이면 디밍·그리드 선을 그리지 않고 `selection` 하이라이트만 표시(가장자리 스냅 미리보기용).
     var previewOnly = false {
         didSet {
-            if previewOnly { stopCat() }
+            if previewOnly { stopCompanion() }
             rebuildGrid()
         }
     }
@@ -50,11 +50,11 @@ final class GridOverlayView: NSView {
     private let selectionLayer = CALayer()
     private let labelLayer = CALayer()
 
-    /// 그리드 중앙에 앉아 커서를 바라보는 고양이. 선택 블록·라벨보다 **아래**에 깔아
+    /// 그리드 중앙에 앉아 커서를 바라보는 캐릭터. 선택 블록·라벨보다 **아래**에 깔아
     /// 실제 배치 UI를 가리지 않게 한다.
-    let cat = CatCompanion()
-    private var catCursorTimer: Timer?
-    private var lastCatCursor: CGPoint?
+    let companion = CharacterCompanion()
+    private var companionCursorTimer: Timer?
+    private var lastCompanionCursor: CGPoint?
 
     private var labelSize: CGSize = .zero
 
@@ -105,7 +105,7 @@ final class GridOverlayView: NSView {
         root.addSublayer(dimLayer)
         root.addSublayer(lineLayer)
         root.addSublayer(dotLayer)
-        root.addSublayer(cat.layer)
+        root.addSublayer(companion.layer)
         root.addSublayer(selectionLayer)
         root.addSublayer(labelLayer)
     }
@@ -114,7 +114,7 @@ final class GridOverlayView: NSView {
 
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
-        if window == nil { stopCat() }
+        if window == nil { stopCompanion() }
     }
 
     override func viewDidChangeBackingProperties() {
@@ -124,7 +124,7 @@ final class GridOverlayView: NSView {
         lineLayer.contentsScale = scale
         dotLayer.contentsScale = scale
         labelLayer.contentsScale = scale
-        cat.layer.contentsScale = scale
+        companion.layer.contentsScale = scale
         renderLabel()
     }
 
@@ -195,48 +195,47 @@ final class GridOverlayView: NSView {
         dotLayer.path = dots
     }
 
-    // MARK: 고양이
+    // MARK: 캐릭터
 
-    /// 사용 영역 중앙에 고양이를 앉힌다. `displayBounds`가 정해지고 프레임이 잡힌 뒤 호출할 것.
-    func startCat() {
-        stopCat()
+    /// 사용 영역 중앙에 캐릭터를 앉힌다. `displayBounds`가 정해지고 프레임이 잡힌 뒤 호출할 것.
+    func startCompanion() {
+        stopCompanion()
         guard !previewOnly else { return }
-        // 사용 영역 높이가 홀수면 중앙이 .5pt 에 걸린다 → 1x 화면에서 도트가 반 픽셀씩 번진다.
         let middle = localPoint(fromCG: CGPoint(x: displayBounds.midX, y: displayBounds.midY))
         let center = CGPoint(x: middle.x.rounded(), y: middle.y.rounded())
-        cat.start(center: center, contentsScale: window?.backingScaleFactor ?? 2)
+        companion.start(center: center, contentsScale: window?.backingScaleFactor ?? 2)
         // Only the active grid polls the cursor. This also covers ordinary mouse
         // movement without widening/reinstalling the global input event tap.
         let timer = Timer(timeInterval: 1.0 / 60, repeats: true) { [weak self] _ in
-            Task { @MainActor in self?.pollCatCursor() }
+            Task { @MainActor in self?.pollCompanionCursor() }
         }
-        catCursorTimer = timer
+        companionCursorTimer = timer
         RunLoop.main.add(timer, forMode: .common)
-        pollCatCursor()
+        pollCompanionCursor()
     }
 
-    func stopCat() {
-        catCursorTimer?.invalidate()
-        catCursorTimer = nil
-        lastCatCursor = nil
-        cat.stop()
+    func stopCompanion() {
+        companionCursorTimer?.invalidate()
+        companionCursorTimer = nil
+        lastCompanionCursor = nil
+        companion.stop()
     }
 
-    private func pollCatCursor() {
-        guard catCursorTimer != nil, let window, !cat.layer.isHidden else { return }
+    private func pollCompanionCursor() {
+        guard companionCursorTimer != nil, let window, !companion.layer.isHidden else { return }
         let point = convert(window.convertPoint(fromScreen: NSEvent.mouseLocation), from: nil)
-        updateCatCursor(point)
+        updateCompanionCursor(point)
     }
 
-    private func updateCatCursor(_ point: CGPoint) {
-        guard point != lastCatCursor else { return } // A still pointer must allow sleep.
-        lastCatCursor = point
-        cat.track(cursor: point)
+    private func updateCompanionCursor(_ point: CGPoint) {
+        guard point != lastCompanionCursor else { return } // 멈춘 커서는 "멈춤"으로 남겨야 미세 시선 이동이 돈다.
+        lastCompanionCursor = point
+        companion.track(cursor: point)
     }
 
-    /// 커서(CG 전역)를 고양이에게 전달. 이벤트 탭 경로에서 매 이동마다 불린다.
-    func trackCat(cgPoint: CGPoint) {
-        updateCatCursor(localPoint(fromCG: cgPoint))
+    /// 커서(CG 전역)를 캐릭터에게 전달. 이벤트 탭 경로에서 매 이동마다 불린다.
+    func trackCompanion(cgPoint: CGPoint) {
+        updateCompanionCursor(localPoint(fromCG: cgPoint))
     }
 
     // MARK: 선택 블록 + 라벨

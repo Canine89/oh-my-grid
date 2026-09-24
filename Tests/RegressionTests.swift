@@ -169,114 +169,28 @@ struct RegressionTests {
         }
         if case .failure(.cancelled) = cancelledResult { checks += 1 }
         else { fatalError("Cancelled work reached AX") }
-        // 고양이 방향 매핑. 회귀 테스트 바이너리에는 에셋 번들이 없으므로
-        // 에셋 로드와 분리된 순수 함수만 검증한다.
-        let far = CatCompanion.headRadius * 6
-        func look(_ dx: CGFloat, _ dy: CGFloat) -> CatCompanion.Direction? {
-            CatCompanion.direction(dx: dx, dy: dy, distance: (dx * dx + dy * dy).squareRoot())
-        }
-        // 커서 방향과 고양이가 보는 방향이 일치해야 한다. 어긋나면 반대를 쳐다본다.
-        expect(look(far, 0) == .right, "오른쪽 → right")
-        expect(look(-far, 0) == .left, "왼쪽 → left")
-        expect(look(0, far) == .up, "위 → up")
-        expect(look(0, -far) == .down, "아래 → down")
-        expect(look(far, far) == .upRight, "오른위 → upRight")
-        expect(look(-far, far) == .upLeft, "왼위 → upLeft")
-        expect(look(far, -far) == .downRight, "오른아래 → downRight")
-        expect(look(-far, -far) == .downLeft, "왼아래 → downLeft")
-        expect(look(1, 1) == nil, "데드존 안이면 중립")
-        expect(CatCompanion.direction(dx: 0, dy: 0, distance: 0) == nil, "같은 지점이면 중립")
-
-        // 섹터 ↔ 방향이 8개로 꽉 차고 서로 겹치지 않는다.
-        let sectors = CatCompanion.Direction.allCases.compactMap(CatCompanion.sector(of:))
-        expect(Set(sectors) == Set(0..<CatCompanion.sectorCount), "8섹터가 빠짐없이 대응")
-        for i in 0..<CatCompanion.sectorCount {
-            expect(CatCompanion.sector(of: .forSector(i)) == i, "섹터 \(i) 왕복이 일치")
-        }
-
-        // 섹터 경계 근처에서 결과가 떨리지 않아야 한다.
-        for sector in 0..<CatCompanion.sectorCount {
-            let mid = Double(sector) * 360.0 / Double(CatCompanion.sectorCount)
-            let expected = CatCompanion.Direction.forSector(sector)
-            for delta in [-21.0, -10.0, 0.0, 10.0, 21.0] {
-                let r = (mid + delta) * .pi / 180
-                expect(look(cos(r) * far, sin(r) * far) == expected,
-                       "섹터 \(sector) 안 \(delta)° 에서 방향이 바뀜")
-            }
-        }
-
-        // 히스테리시스: 섹터 경계에 커서를 두고 떨어도 포즈가 튀면 안 된다.
-        // (없을 때 ±0.6° 떨림 20스텝에 7번 전환됐다.)
-        func lookFrom(_ deg: Double, _ current: CatCompanion.Direction?) -> CatCompanion.Direction? {
-            let r = deg * .pi / 180
-            return CatCompanion.direction(dx: cos(r) * far, dy: sin(r) * far,
-                                          distance: far, current: current)
-        }
-        var flips = 0
-        var held: CatCompanion.Direction? = .right
-        for i in 0..<40 {
-            let next = lookFrom(22.5 + 0.6 * sin(Double(i)), held)
-            if next != held { flips += 1 }
-            held = next
-        }
-        expect(flips <= 1, "경계 떨림에 포즈가 \(flips)번 튐 — 히스테리시스가 죽었다")
-        expect(lookFrom(22.5 + CatCompanion.sectorHysteresis + 6, .right) == .upRight,
-               "히스테리시스를 넘으면 전환")
-        expect(lookFrom(90, .right) == .up, "멀리 떨어진 방향은 즉시 전환")
-        expect(CatCompanion.sectorHysteresis < 360.0 / Double(CatCompanion.sectorCount) / 2,
-               "히스테리시스가 반쪽 섹터보다 좁아야 함")
-
-        // Every ordered pair, including neutral, has its own direct transition.
-        let poses: [CatCompanion.Direction?] = [nil] + CatCompanion.Direction.allCases.map { Optional($0) }
-        var routes: Set<String> = []
-        for from in poses {
-            for to in poses where from != to {
-                routes.insert(CatCompanion.transitionName(from: from, to: to))
-            }
-        }
-        expect(routes.count == 72, "9개 자세 사이 72개 직접 전환")
-        expect(CatCompanion.transitionName(from: .right, to: .upRight) == "right_to_up-right",
-               "이웃 전환은 현재 방향에서 직접 시작")
-        expect(CatCompanion.transitionName(from: .left, to: .right) == "left_to_right",
-               "반대편 전환도 출발 자세를 보존")
-        expect(CatCompanion.transitionName(from: .right, to: nil) == "right_to_neutral",
-               "잠들기 전 중립으로 돌아오는 전환")
-        expect(CatCompanion.transitionName(from: nil, to: .right) == "neutral_to_right",
-               "중립에서 시선 시작")
-
-        let timings = CatCompanion.frameDurations(count: 10)
-        expect(timings.count == 9 && timings.allSatisfy { $0 > 0 }, "모든 프레임 간격이 유효")
-        expect(timings[0] <= 1.0 / 60, "시선의 첫 변화는 한 화면 갱신 이내")
-        expect(timings.last! > timings[0], "머리의 안정 구간은 첫 시선보다 여유롭게")
-        expect(timings.reduce(0, +) < 0.18, "시선 전환이 이전 버전보다 느려지지 않음")
-        expect(CatCompanion.frameDurations(count: 1).isEmpty, "정지 자세는 전환 간격 없음")
-        let straightGaze = CatCompanion.gaze(dx: 220, dy: 0)
-        let tiltedGaze = CatCompanion.gaze(dx: 220, dy: 65)
-        expect(straightGaze != tiltedGaze && tiltedGaze.y < 0, "같은 머리 방향에서도 눈은 위쪽 커서를 따라감")
-        let pose = CatTransitionLibrary.Pose(head: CGPoint(x: 4, y: 0), gaze: CGPoint(x: 4, y: 0))
-        expect(pose.eyeOffset(toward: straightGaze) != pose.eyeOffset(toward: tiltedGaze), "독립 눈 레이어 위치가 실제로 달라짐")
-        let eyeOffset = pose.eyeOffset(toward: tiltedGaze)
-        expect(eyeOffset.x.truncatingRemainder(dividingBy: 2) == 0 && eyeOffset.y.truncatingRemainder(dividingBy: 2) == 0,
-               "눈의 움직임도 2px 도트 격자를 유지")
-
-        // 짜증은 얼굴 한가운데를 밟았을 때만.
+        // 그리드 중앙 캐릭터 수명주기.
         let gridView = GridOverlayView(frame: CGRect(x: 0, y: 0, width: 800, height: 600))
         gridView.cgOrigin = CGPoint(x: -1200, y: 200)
         gridView.displayBounds = CGRect(x: -1160, y: 240, width: 720, height: 520)
-        gridView.startCat()
-        expect(gridView.cat.layer.position == CGPoint(x: 400, y: 300), "다른 화면 원점에서도 고양이는 그리드 사용 영역 중앙")
-        expect(!gridView.cat.layer.isHidden, "그리드 진입 시 고양이 표시")
-        gridView.stopCat()
-        expect(gridView.cat.layer.isHidden, "그리드 종료 시 고양이 숨김")
-        gridView.startCat()
+        gridView.startCompanion()
+        expect(gridView.companion.layer.position == CGPoint(x: 400, y: 300), "다른 화면 원점에서도 캐릭터는 그리드 사용 영역 중앙")
+        expect(!gridView.companion.layer.isHidden, "그리드 진입 시 캐릭터 표시")
+        gridView.stopCompanion()
+        expect(gridView.companion.layer.isHidden, "그리드 종료 시 캐릭터 숨김")
+        gridView.startCompanion()
         gridView.previewOnly = true
-        expect(gridView.cat.layer.isHidden, "가장자리 미리보기로 바뀌면 고양이 종료")
-        gridView.startCat()
-        expect(gridView.cat.layer.isHidden, "가장자리 미리보기에는 고양이를 시작하지 않음")
+        expect(gridView.companion.layer.isHidden, "가장자리 미리보기로 바뀌면 캐릭터 종료")
+        gridView.startCompanion()
+        expect(gridView.companion.layer.isHidden, "가장자리 미리보기에는 캐릭터를 시작하지 않음")
+        gridView.stopCompanion()
 
-        expect(CatCompanion.annoyRadius < CatCompanion.annoyReleaseRadius, "짜증 진입이 해제보다 좁아야 함")
-        expect(CatCompanion.annoyReleaseRadius <= CatCompanion.headRadius, "해제 반경이 머리를 넘지 않음")
-        expect(CatCompanion.centerDeadZone < CatCompanion.annoyRadius, "데드존이 짜증 반경보다 좁아야 함")
+        // 캐릭터 시선: 눈은 항상 커서 쪽, 가까우면 머리는 정면.
+        let rightward = CharacterCompanion.targets(pointer: CGPoint(x: 3, y: 0.483))
+        expect(rightward.eye.x > 0 && abs(rightward.eye.y) < rightward.eye.x * 0.01, "눈높이 오른쪽 커서 → 눈은 오른쪽으로만")
+        let upward = CharacterCompanion.targets(pointer: CGPoint(x: 0.5, y: -2))
+        expect(upward.eye.y < 0 && upward.head.y < 0, "위쪽 커서 → 눈·머리 모두 위(y 아래 좌표에서 음수)")
+        expect(CharacterCompanion.choosePose(for: .zero, current: "center") == "center", "커서가 얼굴 위면 정면")
 
         // 탭이 꺼진 사이 up 을 놓쳤으면 새 down 이 그 버튼의 남은 소비 상태를 지운다.
         var stale = ConsumedMouseButtons()
@@ -399,40 +313,6 @@ struct RegressionTests {
                "privacy sections and bullets parsed")
         expect(!privacyText.contains("github.com/Canine89/oh-my-grid/"), "no links into the private repository")
         expect(!Brand.releaseNotesURL.absoluteString.contains("Canine89/oh-my-grid/"), "release notes use the public repository")
-
-        // 도트 아트 atlas 는 2×2 블록 단위라 절반 해상도로 손실 없이 줄어든다.
-        func pngImage(_ path: String) -> CGImage {
-            let source = CGImageSourceCreateWithURL(URL(fileURLWithPath: path) as CFURL, nil)!
-            return CGImageSourceCreateImageAtIndex(source, 0, nil)!
-        }
-        let atlasImage = pngImage("Resources/CatMotion/CatTransitions.png")
-        let compact = CatTransitionLibrary.compactAtlas(atlasImage)
-        expect(compact?.scale == 2 && compact?.image.width == atlasImage.width / 2, "cat atlas stored at half resolution")
-        let space = atlasImage.colorSpace!
-        let fullPixels = CatTransitionLibrary.rgbaPixels(of: atlasImage, space: space)!
-        let halfPixels = CatTransitionLibrary.rgbaPixels(of: compact!.image, space: space)!
-        var identical = true
-        for y in stride(from: 0, to: atlasImage.height, by: 37) {
-            for x in stride(from: 0, to: atlasImage.width, by: 13) {
-                let f = (y * atlasImage.width + x) * 4, h = ((y / 2) * compact!.image.width + x / 2) * 4
-                if fullPixels[f..<f + 4] != halfPixels[h..<h + 4] { identical = false }
-            }
-        }
-        expect(identical, "half-resolution atlas is pixel-identical when magnified")
-        expect(CatTransitionLibrary.halfResolution([1, 2, 3, 4, 1, 2, 3, 4, 1, 2, 3, 4, 9, 9, 9, 9], width: 2, height: 2) == nil,
-               "non-uniform blocks keep full resolution")
-        let eyesImage = pngImage("Resources/CatMotion/CatEyes.png")
-        let closed = CatTransitionLibrary.makeClosedEyes(from: eyesImage)!
-        let openPixels = CatTransitionLibrary.rgbaPixels(of: eyesImage, space: eyesImage.colorSpace!)!
-        let closedPixels = CatTransitionLibrary.rgbaPixels(of: closed, space: eyesImage.colorSpace!)!
-        func inkRows(_ pixels: [UInt8]) -> [Int] {
-            (0..<eyesImage.height).filter { y in (0..<eyesImage.width).contains { pixels[(y * eyesImage.width + $0) * 4 + 3] > 0 } }
-        }
-        let openRows = inkRows(openPixels), closedRows = inkRows(closedPixels)
-        expect(closed.width == eyesImage.width && closed.height == eyesImage.height, "closed eyes overlay the same canvas")
-        expect(closedRows.count == 4 && closedRows.allSatisfy { openRows.contains($0) },
-               "closed lids are two dots tall, inside the open eyes' rows")
-        expect(closedRows.first! % 2 == 0, "closed lids stay on the 2px dot grid")
 
         print("PASS: \(checks) regression checks (Release optimization)")
     }

@@ -1,0 +1,370 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<title>캐릭터 시선 추적 미리보기</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #f3ebe0; font: 13px -apple-system, sans-serif; color: #555; }
+  #stage { position: fixed; inset: 0; display: grid; place-items: center; }
+  canvas { width: 360px; height: 360px; }
+  #hud { position: fixed; left: 12px; top: 10px; line-height: 1.6; }
+  label { margin-right: 10px; }
+</style>
+</head>
+<body>
+<div id="stage"><canvas id="c"></canvas></div>
+<div id="hud">
+  커서를 화면 아무 데나 움직여 보세요.
+  <label><input type="checkbox" id="slow"> 느리게(×0.25)</label>
+  <label><input type="checkbox" id="debug"> 디버그</label>
+  <div id="info"></div>
+</div>
+<script src="runtime/poses.js"></script>
+<script>
+/*
+ * 시선 모델 — 점 눈 캐릭터를 실제 애니메이션에서 움직이는 방식을 따른다.
+ *  - 피너츠 무비(Blue Sky): 머리는 회전·중간 프레임 없이 포즈 모델을 "빠르게 바꿔 끼우고",
+ *    바꾸는 순간 깜빡이게 해서 교체를 가린다. 눈·코는 머리 형태 위를 미끄러져 옮겨간다.
+ *  - 애니메이터 팁: 눈은 계속 미끄러지지 않고 2~3프레임에 휙 옮겨간 뒤 멈춘다(떠다니는 눈은 흔한 실수).
+ *    눈이 먼저 가고 머리가 뒤따른다. 시선을 크게 바꿀 때 깜빡인다.
+ *
+ * eyes : 커서 쪽 눈 오프셋 목표가 지금 멈춰 있는 위치에서 충분히 벗어나면 그때만 휙 옮긴다(dart → hold).
+ * head : 커서 방향·거리로 정한 목표점에 가장 가까운 포즈(측정한 node, 히스테리시스). 포즈가 바뀌면
+ *        눈이 먼저 옮겨가고 깜빡이기 시작하며, 눈이 거의 감긴 순간 머리를 바로 교체한다.
+ *        머리 위치는 새 포즈 쪽으로 살짝 넘쳤다 돌아오는 스프링으로 튕긴다.
+ */
+const C = 360;
+const HEAD = { size: 0.56, top: 0.136 };  // 머리 캔버스 하단 10%가 여백이라 턱은 top + 0.9 * size
+const BODY = { width: 0.62, bottom: 0.92 };
+
+// 가상 화면 깊이(캔버스 비율): 가까운 커서는 작게, 먼 커서는 부드럽게 포화. 눈이 머리보다 먼저 끝까지 간다.
+const EYE_DEPTH = 0.12, HEAD_DEPTH = 0.34;
+const HEAD_DEADZONE = 0.09;       // 커서가 얼굴에서 이만큼 안이면 머리는 정면
+const EYE_HALFLIFE = 0.012;       // 눈이 휙 옮겨가는 속도(반감기 12ms ≈ 2~3프레임)
+const DART = { threshold: 0.35, small: 0.12, refresh: 0.45, minGap: 0.11 };  // 가동 범위 대비 비율, 초
+const HEAD_LAG = 0.08;            // 눈이 먼저 가고 이만큼 뒤에 머리를 교체(깜빡임이 거의 감긴 때)
+const HEAD_SWAP = 0;              // 머리 교체 크로스페이드(초): 0 = 바로 교체. 섞으면 두 얼굴이 겹친 잔상이 보인다
+const HEAD_MIN_HOLD = 0.2;        // 머리를 연달아 바꾸지 않는 최소 간격
+const HEAD_FREQ = 3.2, HEAD_ZETA = 0.5;   // 교체 뒤 머리 위치가 튕겼다 자리 잡는 스프링
+const HEAD_TURN_AT = 0.42, HEAD_TURN_HYST = 0.06;  // 머리 목표가 끝 포즈의 이 비율을 넘으면 돌린다(±여유)
+const HEAD_ANGLE_HYST = 9 * Math.PI / 180;        // 새 방향 포즈가 이만큼 더 맞아야 바꾼다(경계 떨림 방지)
+const EYE_RANGE = { x: 0.034, up: 0.02, down: 0.024 };  // 얼굴 위에서 눈이 움직일 수 있는 범위
+const HEAD_SHIFT = 0.18;          // 머리 전체가 시선 쪽으로 밀리는 비율(시차)
+const BLINK = { close: 0.10, hold: 0.05, open: 0.15, interval: [1.2, 6.5], gazeJump: 1.3, minGap: 0.7 };  // gazeJump: 가동 범위 배수
+const IDLE = { after: 1.2, gap: [0.35, 1.8], amp: 0.006 };  // 커서가 멈추면 미세 도약운동
+
+const POSES = RIG.poses, NAMES = Object.keys(POSES);
+const NODE = Object.fromEntries(NAMES.map(n => [n, POSES[n].node]));
+// 머리가 돌 수 있는 끝(가장 바깥 node)
+const EXT = {
+  x: Math.max(...NAMES.map(n => Math.abs(NODE[n][0]))),
+  up: -Math.min(...NAMES.map(n => NODE[n][1])),
+  down: Math.max(...NAMES.map(n => NODE[n][1])),
+};
+
+const canvas = document.getElementById("c");
+const dpr = window.devicePixelRatio || 1;
+canvas.width = canvas.height = C * dpr;
+const ctx = canvas.getContext("2d");
+const headPx = Math.round(HEAD.size * C * dpr);
+const headLayer = new OffscreenCanvas(headPx, headPx);
+const eyeLayer = new OffscreenCanvas(headPx, headPx);
+const maskLayer = new OffscreenCanvas(headPx, headPx);
+
+const img = {};
+const state = {
+  pointer: null, pointerMovedAt: 0, time: 0, eyeOpen: 1,
+  eyeTarget: [0, 0], headTarget: [0, 0],
+  eyeHold: [0, 0], lastDart: -1,      // 눈이 멈춰 있는 목표
+  gaze: { x: [0, 0], v: [0, 0] },     // 얼굴 위 눈 오프셋(눈 스프링)
+  node: "center",                     // 원하는 포즈(히스테리시스 적용)
+  pose: { shown: "center", from: null, swapAt: -1, pending: null, pendingAt: 0 },
+  head: { x: [0, 0], v: [0, 0] },     // 머리 위치 튕김 스프링
+  idle: { offset: [0, 0], next: 0 },
+  blink: { start: -1, next: 2.5, last: -10 },
+  jumpRef: { t: 0, d: [0, 0] },
+};
+
+addEventListener("pointermove", e => {
+  const r = canvas.getBoundingClientRect();
+  state.pointer = { x: (e.clientX - r.left) / r.width, y: (e.clientY - r.top) / r.height };
+  state.pointerMovedAt = state.time;
+});
+document.addEventListener("pointerleave", () => { state.pointer = null; });
+
+// ── 수학 ────────────────────────────────────────────────────────────
+const rand = (a, b) => a + Math.random() * (b - a);
+const dist2 = (a, b) => (a[0] - b[0]) ** 2 + (a[1] - b[1]) ** 2;
+
+// 임계감쇠 스프링 (theorangeduck, "Spring-It-On")
+function criticalSpring(s, goal, halflife, dt) {
+  const y = 2 * Math.LN2 / halflife;
+  for (let i = 0; i < 2; i++) {
+    const j0 = s.x[i] - goal[i], j1 = s.v[i] + j0 * y, e = Math.exp(-y * dt);
+    s.x[i] = e * (j0 + j1 * dt) + goal[i];
+    s.v[i] = e * (s.v[i] - j1 * y * dt);
+  }
+}
+
+// 감쇠 스프링(살짝 넘침). 프레임이 길어도 안정적이도록 잘게 나눈다.
+function dampedSpring(s, goal, freq, zeta, dt) {
+  const k = (2 * Math.PI * freq) ** 2, c = 2 * zeta * Math.sqrt(k), n = Math.ceil(dt / 0.004), h = dt / n;
+  for (let step = 0; step < n; step++) for (let i = 0; i < 2; i++) {
+    s.v[i] += (k * (goal[i] - s.x[i]) - c * s.v[i]) * h;
+    s.x[i] += s.v[i] * h;
+  }
+}
+
+// 커서 → 눈 오프셋 목표와 머리 목표점 (머리 캔버스 비율, 아래가 +y)
+function targets() {
+  if (!state.pointer) return { eye: [0, 0], head: [0, 0] };
+  const cx = 0.5, cy = HEAD.top + HEAD.size * 0.62;  // 눈 높이 근처
+  const dx = state.pointer.x - cx, dy = state.pointer.y - cy, r = Math.hypot(dx, dy);
+  if (r < 1e-6) return { eye: [0, 0], head: [0, 0] };
+  const ux = dx / r, uy = dy / r;
+  const eyeMag = Math.sin(Math.atan2(r, EYE_DEPTH));
+  const hr = Math.max(0, r - HEAD_DEADZONE), headMag = Math.sin(Math.atan2(hr, HEAD_DEPTH));
+  return {
+    eye: [EYE_RANGE.x * eyeMag * ux, (uy < 0 ? EYE_RANGE.up : EYE_RANGE.down) * eyeMag * uy],
+    head: [EXT.x * headMag * ux, (uy < 0 ? EXT.up : EXT.down) * headMag * uy],
+  };
+}
+
+// 머리 목표점 → 포즈. 거리로 고르면 원점에 더 가까운 대각선 포즈가 뽑혀서(가로로만 움직여도 "아래-오른쪽")
+// 방향으로 고른다: 목표가 충분히 멀면 각도가 가장 가까운 포즈, 가까우면 정면. 둘 다 여유(히스테리시스)를 둔다.
+const norm = (p) => [p[0] / EXT.x, p[1] / (p[1] < 0 ? EXT.up : EXT.down)];
+const SIDE = NAMES.filter(n => n !== "center");
+const NODE_ANGLE = Object.fromEntries(SIDE.map(n => { const q = norm(NODE[n]); return [n, Math.atan2(q[1], q[0])]; }));
+const angDiff = (a, b) => Math.abs(((a - b) % (2 * Math.PI) + 3 * Math.PI) % (2 * Math.PI) - Math.PI);
+function chooseNode(p) {
+  const q = norm(p), mag = Math.hypot(q[0], q[1]), ang = Math.atan2(q[1], q[0]);
+  const cur = state.node;
+  if (mag < (cur === "center" ? HEAD_TURN_AT + HEAD_TURN_HYST : HEAD_TURN_AT - HEAD_TURN_HYST)) return (state.node = "center");
+  const best = SIDE.reduce((a, b) => angDiff(NODE_ANGLE[a], ang) <= angDiff(NODE_ANGLE[b], ang) ? a : b);
+  if (cur === "center" || angDiff(NODE_ANGLE[best], ang) + HEAD_ANGLE_HYST < angDiff(NODE_ANGLE[cur], ang)) state.node = best;
+  return state.node;
+}
+
+// ── 한 프레임 ────────────────────────────────────────────────────────
+function startBlink(t) {
+  const b = state.blink;
+  if (b.start < 0 && t - b.last > BLINK.minGap) b.start = t;
+}
+
+function dart(d, t) {
+  state.eyeHold = d;
+  state.lastDart = t;
+}
+
+function update(dt) {
+  state.time += dt;
+  const t = state.time;
+  const T = targets();
+  let d = T.eye;
+
+  // 커서가 멈춰 있으면 아주 작게 시선을 옮긴다(살아 있는 느낌)
+  if (state.pointer && t - state.pointerMovedAt > IDLE.after) {
+    if (t >= state.idle.next) {
+      state.idle.offset = [rand(-1, 1) * IDLE.amp, rand(-1, 1) * IDLE.amp * 0.6];
+      state.idle.next = t + rand(...IDLE.gap);
+    }
+  } else state.idle.offset = [0, 0];
+  d = [d[0] + state.idle.offset[0], d[1] + state.idle.offset[1]];
+  state.eyeTarget = d; state.headTarget = T.head;
+
+  // 눈: 멈춰 있는 위치에서 충분히 벗어났을 때만 휙 옮긴다. 조금 벗어난 채 오래 있으면 작게 맞춘다.
+  const off = Math.sqrt(dist2(d, state.eyeHold)) / EYE_RANGE.x;
+  const since = t - state.lastDart;
+  if (since > DART.minGap && (off > DART.threshold || (off > DART.small && since > DART.refresh))) {
+    if (off > BLINK.gazeJump) startBlink(t);
+    dart(d, t);
+  }
+
+  // 머리: 원하는 포즈가 바뀌면 눈이 먼저 가고, 깜빡이기 시작해 거의 감긴 순간 교체한다
+  const P = state.pose, want = chooseNode(T.head);
+  if (want === P.shown) P.pending = null;
+  else if (want !== P.pending) {
+    // 이미 기다리는 교체가 있으면 목표만 바꾸고 시각은 그대로 둔다. 매번 다시 세면 커서가 계속 움직이는 동안
+    // 교체가 계속 미뤄져, 커서는 왼쪽인데 머리는 오른쪽을 보는 상태가 길게 남는다.
+    if (!P.pending) {
+      P.pendingAt = Math.max(t + HEAD_LAG, P.swapAt + HEAD_MIN_HOLD);
+      startBlink(t);
+    }
+    P.pending = want;
+    dart(d, t);
+  }
+  if (P.pending && t >= P.pendingAt) {
+    P.from = P.shown; P.shown = P.pending; P.pending = null; P.swapAt = t;
+  }
+
+  state.eyeOpen = advanceBlink();
+  criticalSpring(state.gaze, state.eyeHold, EYE_HALFLIFE, dt);
+  dampedSpring(state.head, NODE[P.shown], HEAD_FREQ, HEAD_ZETA, dt);
+}
+
+// 지금 그릴 포즈 가중치와 두 눈(머리 캔버스 비율)
+function layout() {
+  const P = state.pose, k = HEAD_SWAP > 0 ? Math.min(1, (state.time - P.swapAt) / HEAD_SWAP) : 1;
+  const live = P.from && k < 1 ? [[P.from, 1 - k], [P.shown, k]] : [[P.shown, 1]];
+  const blend = (f) => live.reduce((acc, [n, x]) => acc + f(POSES[n].eyes) * x, 0);
+
+  // 얼굴 위 오프셋(커서 쪽)을 가동 범위 타원으로 제한
+  let [ox, oy] = state.gaze.x;
+  const ry = oy < 0 ? EYE_RANGE.up : EYE_RANGE.down, m = Math.hypot(ox / EYE_RANGE.x, oy / ry);
+  if (m > 1) { ox /= m; oy /= m; }
+
+  // 눈 위치·크기·기울기는 포즈마다 그림에 그려진 눈(빌드에서 검출, 간격만 포즈 간에 맞춤)을 쓴다.
+  // 얼굴 위에서 옮기는 양은 원근에 맞춰 줄인다: 좁아진(비스듬한) 먼 쪽 눈일수록 덜 움직인다.
+  const front = POSES.center.eyes;
+  const eyes = ["left", "right"].map(side => {
+    const w = blend(e => e[side].size[0]), h = blend(e => e[side].size[1]);
+    // 먼 쪽 눈(좁아진 눈)은 얼굴 가장자리에 붙어 있어서 바깥쪽으로 더 밀면 윤곽 밖으로 나가 가려진다(눈이 하나만 보임)
+    const narrow = w / front[side].size[0], outward = (side === "left" ? -1 : 1) * Math.sign(ox) > 0;
+    const gx = outward && narrow < 0.8 ? ox * narrow * Math.max(0, (narrow - 0.45) / 0.35) : ox * narrow;
+    return {
+      side, w, h, rot: blend(e => e[side].rot),
+      x: blend(e => e[side].pos[0]) + gx,
+      y: blend(e => e[side].pos[1]) + oy * h / front[side].size[1],
+    };
+  });
+  const shift = [state.head.x[0] * HEAD_SHIFT, state.head.x[1] * HEAD_SHIFT];
+  return { live, eyes, shift, offset: [ox, oy], clamped: m > 1 };
+}
+
+// 매 프레임 update 에서 진행한다(그리지 않는 프레임에도 깜빡임 상태가 멈추지 않게)
+function advanceBlink() {
+  const b = state.blink, t = state.time;
+  if (b.start < 0 && t >= b.next) b.start = t;
+  if (b.start < 0) return 1;
+  const k = t - b.start, { close, hold, open } = BLINK;
+  let closed;
+  if (k < close) closed = k / close;
+  else if (k < close + hold) closed = 1;
+  else if (k < close + hold + open) closed = 1 - (k - close - hold) / open;
+  else { b.start = -1; b.last = t; b.next = t + rand(...BLINK.interval); return 1; }
+  return 1 - 0.9 * closed * closed * (3 - 2 * closed);
+}
+
+
+function draw() {
+  const L = layout();
+
+  const hctx = headLayer.getContext("2d");
+  hctx.globalCompositeOperation = "source-over"; hctx.globalAlpha = 1;
+  hctx.clearRect(0, 0, headPx, headPx);
+  hctx.globalCompositeOperation = "lighter";  // premultiplied 가중합
+  for (const [n, x] of L.live) { hctx.globalAlpha = x; hctx.drawImage(img["head-" + n], 0, 0, headPx, headPx); }
+
+  const mctx = maskLayer.getContext("2d");
+  mctx.globalCompositeOperation = "source-over"; mctx.globalAlpha = 1;
+  mctx.clearRect(0, 0, headPx, headPx);
+  mctx.globalCompositeOperation = "lighter";
+  for (const [n, x] of L.live) { mctx.globalAlpha = x; mctx.drawImage(img["face-" + n], 0, 0, headPx, headPx); }
+
+  const ectx = eyeLayer.getContext("2d");
+  ectx.globalCompositeOperation = "source-over"; ectx.globalAlpha = 1;
+  ectx.clearRect(0, 0, headPx, headPx);
+  const scaleY = state.eyeOpen;
+  for (const e of L.eyes) {
+    // 눈 자신의 축으로 기울여 그린다. 깜빡일 때는 그 축을 따라 아래쪽으로 약간 치우쳐 감긴다.
+    ectx.save();
+    ectx.translate(e.x * headPx, e.y * headPx);
+    ectx.rotate(e.rot * Math.PI / 180);
+    ectx.drawImage(img["eye-" + e.side], -e.w / 2 * headPx, (0.1 - 0.6 * scaleY) * e.h * headPx,
+                   e.w * headPx, scaleY * e.h * headPx);
+    ectx.restore();
+  }
+  ectx.globalCompositeOperation = "destination-in";
+  ectx.drawImage(maskLayer, 0, 0);
+
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.clearRect(0, 0, C, C);
+  const body = img.body, bw = BODY.width * C, bh = bw * body.height / body.width;
+  ctx.drawImage(body, (C - bw) / 2, BODY.bottom * C - bh, bw, bh);
+  const hs = HEAD.size * C, hx = (C - hs) / 2 + L.shift[0] * hs, hy = HEAD.top * C + L.shift[1] * hs;
+  ctx.drawImage(headLayer, hx, hy, hs, hs);
+  ctx.drawImage(eyeLayer, hx, hy, hs, hs);
+
+  if (document.getElementById("debug").checked) {
+    // 머리 목표점(빨강)과 실제 눈 한가운데(파랑)
+    const toScreen = (p) => [hx + p[0] * hs, hy + p[1] * hs];
+    const c = POSES.center.eyes, base = [(c.left.pos[0] + c.right.pos[0]) / 2, (c.left.pos[1] + c.right.pos[1]) / 2];  // 정면 눈 한가운데
+    const [tx, ty] = toScreen([base[0] + state.headTarget[0], base[1] + state.headTarget[1]]);
+    const [ex, ey] = toScreen([(L.eyes[0].x + L.eyes[1].x) / 2, (L.eyes[0].y + L.eyes[1].y) / 2]);
+    ctx.fillStyle = "rgba(220,40,40,.8)"; ctx.fillRect(tx - 2, ty - 2, 4, 4);
+    ctx.strokeStyle = "rgba(40,90,220,.9)"; ctx.strokeRect(ex - 3, ey - 3, 6, 6);
+    document.getElementById("info").textContent =
+      `머리 포즈 ${state.pose.shown} · 섞임 ${L.live.map(([n, x]) => `${n} ${(x * 100).toFixed(0)}%`).join(" / ")}` +
+      (L.clamped ? " · 눈 가동범위 끝" : "");
+  } else document.getElementById("info").textContent = "";
+}
+
+// ── 실행 ────────────────────────────────────────────────────────────
+function load(src) {
+  return new Promise((ok, fail) => { const i = new Image(); i.onload = () => ok(i); i.onerror = fail; i.src = src; });
+}
+
+// 측정: 눈 한가운데의 화면 위치(캔버스 비율)
+function eyeScreen() {
+  const L = layout(), hs = HEAD.size;
+  const ox = (1 - hs) / 2 + L.shift[0] * hs, oy = HEAD.top + L.shift[1] * hs;
+  return [ox + (L.eyes[0].x + L.eyes[1].x) / 2 * hs, oy + (L.eyes[0].y + L.eyes[1].y) / 2 * hs];
+}
+
+function runProbe() {
+  const cx = 0.5, cy = HEAD.top + HEAD.size * 0.62, out = { sweep: [], step: [] };
+  state.blink.next = Infinity; IDLE.after = Infinity;
+  for (const R of [0.18, 0.5]) {
+    for (let i = 0; i <= 720; i++) {  // 12초에 한 바퀴(60fps)
+      const a = i / 720 * 2 * Math.PI;
+      state.pointer = { x: cx + R * Math.cos(a), y: cy + R * Math.sin(a) };
+      update(1 / 60);
+      out.sweep.push({ R, a: +(a * 180 / Math.PI).toFixed(1), node: state.pose.shown, e: eyeScreen().map(v => +v.toFixed(4)) });
+    }
+  }
+  // 계단 응답: 왼쪽 끝에서 안정 → 오른쪽 끝으로 순간 이동
+  state.pointer = { x: -0.5, y: cy };
+  for (let i = 0; i < 120; i++) update(1 / 60);
+  state.pointer = { x: 1.5, y: cy };
+  for (let i = 0; i < 40; i++) {
+    update(1 / 60);
+    out.step.push({ f: i, node: state.pose.shown, head: state.head.x.map(v => +v.toFixed(4)), e: eyeScreen().map(v => +v.toFixed(4)) });
+  }
+  const pre = document.createElement("pre"); pre.id = "probe"; pre.textContent = JSON.stringify(out);
+  document.body.appendChild(pre);
+}
+
+let last = performance.now();
+function frame(now) {
+  let dt = Math.min((now - last) / 1000, 1 / 20);
+  last = now;
+  if (document.getElementById("slow").checked) dt *= 0.25;
+  update(dt);
+  draw();
+  requestAnimationFrame(frame);
+}
+
+(async () => {
+  const jobs = [["body", "runtime/body.png"], ["eye-left", "runtime/eye-left.png"], ["eye-right", "runtime/eye-right.png"]];
+  for (const n of NAMES) jobs.push(["head-" + n, `runtime/head-${n}.png`], ["face-" + n, `runtime/face-${n}.png`]);
+  await Promise.all(jobs.map(async ([k, src]) => { img[k] = await load(src); }));
+
+  const q = new URLSearchParams(location.search);
+  if (q.has("probe")) return runProbe();
+  // 정지 화면 점검: ?look=x,y (캔버스 비율) [&from=x,y&frames=n: from 에서 안정 후 n 프레임(60fps) 지난 모습]
+  if (q.get("look")) {
+    state.blink.next = Infinity; IDLE.after = Infinity;
+    if (q.get("from")) state.blink.last = -10;  // 전환 점검: 시선 이동 깜빡임은 그대로 보이게
+    const pt = (k) => { const [x, y] = q.get(k).split(",").map(Number); return { x, y }; };
+    if (q.get("from")) { state.pointer = pt("from"); for (let i = 0; i < 120; i++) update(1 / 60); }
+    state.pointer = pt("look");
+    const frames = q.get("frames") ? Number(q.get("frames")) : 120;
+    for (let i = 0; i < frames; i++) update(1 / 60);
+    draw();
+    return;
+  }
+  requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>
