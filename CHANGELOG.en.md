@@ -3,6 +3,12 @@
 English release notes shown in the update dialog. The Korean history is in `CHANGELOG.md`.
 Each release needs a `## <version>` section in both files.
 
+## 1.12.0
+
+- **The grid-mode cat is replaced by a new character.** When the grid opens, a clay character in the middle of the screen watches the pointer. Its eyes dart first and its head follows, blinking as it turns. When the pointer rests, it glances around a little. With Reduce Motion on, it looks without bouncing or blinking.
+- The cat's annoyed and dozing expressions are gone along with the cat.
+- New app icon featuring the character.
+
 ## 1.11.1
 
 - Removed the cat-paw pointer from grid mode. The standard pointer stays visible while the grid is open.
