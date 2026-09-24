@@ -191,6 +191,28 @@ struct RegressionTests {
         let upward = CharacterCompanion.targets(pointer: CGPoint(x: 0.5, y: -2))
         expect(upward.eye.y < 0 && upward.head.y < 0, "위쪽 커서 → 눈·머리 모두 위(y 아래 좌표에서 음수)")
         expect(CharacterCompanion.choosePose(for: .zero, current: "center") == "center", "커서가 얼굴 위면 정면")
+        let poseNames = ["left", "right", "up", "down", "up-left", "up-right", "down-left", "down-right"]
+        let poseAngles = poseNames.map { name -> (name: String, angle: CGFloat) in
+            let d = CharacterCompanion.direction(for: name)
+            return (name, atan2(d.y, d.x))
+        }
+        for name in poseNames {
+            expect(CharacterCompanion.choosePose(for: CharacterCompanion.direction(for: name), current: "center",
+                                                  sideAngles: poseAngles) == name, "\(name) 커서는 같은 방향 포즈")
+        }
+        let frontEye = CharacterCompanion.Eye(position: CGPoint(x: 0.4, y: 0.5),
+                                               size: CGSize(width: 0.08, height: 0.12), rotation: 0)
+        let frontPose = CharacterCompanion.Pose(name: "center", node: .zero, left: frontEye, right: frontEye)
+        let limitedPose = CharacterCompanion.Pose(name: "up-right", node: .zero,
+            travel: (l: 0.02, r: 0.006, u: 0.003, d: 0.02), left: frontEye, right: frontEye)
+        let limited = CharacterCompanion.eyeOffset(CGPoint(x: 0.018, y: -0.012), pose: limitedPose, front: frontPose)
+        expect(limited.x > 0 && limited.y < 0 && limited.x <= 0.006 && limited.y >= -0.003,
+               "두 눈은 커서 방향의 안전 영역 안에 머문다")
+        expect(abs(limited.x / limited.y + 1.5) < 1e-8, "가동 범위가 달라도 대각선 시선 방향 보존")
+        let blockedPose = CharacterCompanion.Pose(name: "right", node: .zero,
+            travel: (l: 0.02, r: 0, u: 0.02, d: 0.02), left: frontEye, right: frontEye)
+        expect(CharacterCompanion.eyeOffset(CGPoint(x: 0.02, y: 0), pose: blockedPose, front: frontPose) == .zero,
+               "한쪽 눈이 얼굴 끝에 닿으면 두 눈 모두 더 밀리지 않는다")
 
         // 캐릭터 고르기: 기본값과 저장, 번들 리소스 목록.
         let characterDefaults = UserDefaults(suiteName: "oh-my-grid-character-test")!

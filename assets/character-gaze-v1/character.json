@@ -25,5 +25,7 @@
       331,
       274
     ]
-  }
+  },
+  "mirrorLeft": false,
+  "preserveEyeSpacing": false
 }

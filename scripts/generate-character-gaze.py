@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""캐릭터 시선 추적용 파츠(머리 9방향·눈 기준 그림·몸통)를 이미지 모델로 생성한다.
+"""레거시 캐릭터용 생성기. 새/재제작 캐릭터는 프로젝트 스킬의 승인된 3×3 atlas 제작 방식을 쓴다.
 
 사용: scripts/generate-character-gaze.py <아트 디렉터리> [파츠 이름...] [--force]
   파츠를 생략하면 순서대로 전부 만든다: head-center → 8방향 머리 → eyes-ref/*.
@@ -65,33 +65,74 @@ def parts(out: Path, config: dict):
             "Body centered horizontally in the lower half of the canvas. Fully transparent background, no shadow, no text.",
         ),
     }
+    # 포즈 가이드: assets/pose-guide/head-<방향>.png (사용자가 준 3×3 머리 각도표를 자른 선화).
+    # 가이드 없이 글로만 지시하면 모델이 특히 왼쪽으로 덜 돌려(16~25°) 눈 간격이 벌어져 보였다.
+    guides = ROOT / "assets/pose-guide"
+    use_guide = config.get("poseGuide", True)
     for name, direction in DIRECTIONS.items():
-        table[name] = (
-            [neutral],
-            f"Redraw the SAME clay head from the reference image with identical hair shape, size, colors, clay texture "
-            f"and lighting, but turned. {direction} {TURN} {HEAD_ONLY}",
-        )
+        guide = guides / f"{name}.png"
+        if use_guide and guide.exists():
+            table[name] = (
+                [neutral, guide],
+                "Redraw the SAME clay head from the FIRST image (identical hair shape, size, colors, clay texture and "
+                "lighting) in the exact head angle of the SECOND image. The second image is a line-drawing head-angle "
+                "chart: copy ONLY its rotation and tilt — where the face centre, eye line, ear and jaw sit on the head "
+                "tells how far it is turned and tilted. Do not copy its bald head, neck, line style or face. "
+                f"{direction} {HEAD_ONLY}",
+            )
+        else:
+            table[name] = (
+                [neutral],
+                f"Redraw the SAME clay head from the reference image with identical hair shape, size, colors, clay texture "
+                f"and lighting, but turned. {direction} {TURN} {HEAD_ONLY}",
+            )
+
+
     # 눈 위치 기준용: 눈 없는 머리에 얼굴(눈과 캐릭터의 다른 얼굴 요소)을 그려 넣게 해서, 그 각도에서 눈이 놓일
     # 자리·크기·기울기를 얻는다. build 단계가 이 그림에서 눈만 지워 실제 머리 그림으로 쓴다
     # (입·볼터치 같은 나머지 얼굴 요소는 머리에 남아 머리와 함께 움직인다).
     for name in ["center", *[n.removeprefix("head-") for n in DIRECTIONS]]:
+        guide = guides / f"head-{name}.png"
+        eye_guide = (" The THIRD image is a head-angle chart for this exact angle: place the eyes where its eyes sit "
+                     "relative to the face (the far eye closer to the edge of the face and narrower, both on the "
+                     "same curved eye line)." if use_guide and guide.exists() else "")
         table[f"eyes-ref/head-{name}"] = (
-            [out / f"head-{name}.png", sheet],
+            [out / f"head-{name}.png", sheet] + ([guide] if eye_guide else []),
             "Edit the FIRST image: it is a blank-faced clay head, and the output must be that same single floating head "
             "(never a full body, never the second image's pose or clothes). The second image is only a style guide for "
             f"the face. Add ONLY the face to the head: {config['face']} "
             "Place the features where they naturally sit for this head's exact angle and tilt: follow the direction the "
             "face is pointing, keep the eyes fully visible below the bangs, and draw the far eye slightly narrower on "
             "turned views. Do not change anything else: same head, hair, ears, size, position, lighting and transparent "
-            "background.",
+            "background." + eye_guide,
         )
     return table
 
 
 # 서로 의존하므로 단계별로 만든다(방향 머리는 정면 머리를, 눈 기준 그림은 그 방향 머리를 입력으로 쓴다).
-STAGES = [["head-center"], [f"head-{d}" for d in
-          ("left", "right", "up", "down", "up-left", "up-right", "down-left", "down-right")]]
-STAGES.append([f"eyes-ref/{n}" for n in ["head-center", *STAGES[1]]])
+LEFT = ("left", "up-left", "down-left")
+ALL_DIRS = ("left", "right", "up", "down", "up-left", "up-right", "down-left", "down-right")
+
+
+def stages(config):
+    mirror = config.get("mirrorLeft", False)
+    dirs = [d for d in ALL_DIRS if not (mirror and d in LEFT)]
+    out = [["head-center"], [f"head-{d}" for d in dirs], [f"eyes-ref/head-{n}" for n in ["center", *dirs]]]
+    if mirror:
+        out.append("mirror")
+    return out
+
+
+def make_mirrors(out: Path):
+    """왼쪽 계열 = 오른쪽 계열의 좌우 반전(머리·eyes-ref 모두)."""
+    from PIL import Image, ImageOps
+    for left in LEFT:
+        right = left.replace("left", "right")
+        for sub in ("", "eyes-ref/"):
+            src = out / f"{sub}head-{right}.png"
+            if src.exists():
+                ImageOps.mirror(Image.open(src)).save(out / f"{sub}head-{left}.png")
+                print(f"mirror {sub}head-{right} → {sub}head-{left}")
 
 
 def load_env():
@@ -131,10 +172,27 @@ def main():
     out = Path(args[0]).resolve()
     out.mkdir(parents=True, exist_ok=True)
     config = load_config(out)
+    if config.get("preserveEyeSpacing", True):
+        sys.exit("이 캐릭터는 승인된 atlas 제작 방식을 사용합니다. "
+                 ".agents/skills/clay-gaze-character/SKILL.md를 따라 atlas/개별 포즈를 생성하고 "
+                 "import-character-atlas.py와 build-character-gaze.py로 가져오세요.")
     table = parts(out, config)
-    stages = [args[1:]] if args[1:] else STAGES
+    # 파츠를 지정하면 그것만(단, 반전 대상인 왼쪽 파츠는 반전으로 처리한다). "mirror" 로 반전만 다시 할 수 있다.
+    if args[1:]:
+        wanted = args[1:]
+        mirrored = config.get("mirrorLeft", False) and any(
+            a == "mirror" or a.removeprefix("eyes-ref/").removeprefix("head-") in LEFT for a in wanted)
+        todo = [[a for a in wanted if a != "mirror" and not (config.get("mirrorLeft", False)
+                 and a.removeprefix("eyes-ref/").removeprefix("head-") in LEFT)]]
+        if mirrored:
+            todo.append("mirror")
+    else:
+        todo = stages(config)
     env = load_env()
-    for names in stages:
+    for names in todo:
+        if names == "mirror":
+            make_mirrors(out)
+            continue
         jobs = []
         with ThreadPoolExecutor(max_workers=4) as pool:
             for name in names:

@@ -4,7 +4,7 @@ import QuartzCore
 /// 그리드 중앙의 클레이 캐릭터. 커서를 바라본다.
 ///
 /// 움직임은 점 눈 캐릭터를 실제 애니메이션에서 다루는 방식을 따른다
-/// (`assets/character-gaze-v1/preview.html` 과 같은 모델, 수치도 같다). 에셋 제작·코드 방식은
+/// (`assets/character-preview.html` 과 같은 모델, 수치도 같다). 에셋 제작·코드 방식은
 /// `.agents/skills/clay-gaze-character/SKILL.md`. 캐릭터는 여럿이고 설정(`Settings.companionCharacter`)으로 고른다.
 /// - 눈은 계속 미끄러지지 않고 휙 옮겨간 뒤 멈춘다. 눈이 먼저, 머리가 뒤따른다.
 /// - 머리는 중간 프레임 없이 9방향 포즈를 바꿔 끼우고, 바꾸는 순간 깜빡여 교체를 가린다.
@@ -37,22 +37,22 @@ final class CharacterCompanion {
     /// 머리를 연달아 바꾸지 않는 최소 간격.
     private static let headMinHold: Double = 0.2
     /// 교체 뒤 머리 위치가 튕겼다 자리 잡는 스프링.
-    private static let headFrequency: Double = 3.2, headDamping: Double = 0.5
+    private static let headFrequency: Double = 3.2, headDamping: Double = 0.85
     /// 머리 목표가 끝 포즈의 이 비율을 넘으면 돌린다(±여유).
     private static let headTurnAt: CGFloat = 0.42, headTurnHysteresis: CGFloat = 0.06
     /// 새 방향 포즈가 이만큼 더 맞아야 바꾼다(경계 떨림 방지).
     private static let headAngleHysteresis: CGFloat = 9 * .pi / 180
     /// 얼굴 위에서 눈이 움직일 수 있는 범위(머리 캔버스 비율).
-    private static let eyeRangeX: CGFloat = 0.034, eyeRangeUp: CGFloat = 0.02, eyeRangeDown: CGFloat = 0.024
+    private static let eyeRangeX: CGFloat = 0.018, eyeRangeUp: CGFloat = 0.012, eyeRangeDown: CGFloat = 0.014
     /// 머리 전체가 시선 쪽으로 밀리는 비율(시차).
-    private static let headShift: CGFloat = 0.18
+    private static let headShift: CGFloat = 0.08
     /// 깜빡임: 감기·감은 채·뜨기(초), 자연 간격, 시선이 크게 튈 때(가동 범위 배수), 최소 간격.
-    private static let blinkClose = 0.10, blinkHold = 0.05, blinkOpen = 0.15
+    private static let blinkClose = 0.04, blinkHold = 0.06, blinkOpen = 0.08
     private static let blinkInterval: ClosedRange<Double> = 1.2...6.5
     private static let blinkGazeJump: CGFloat = 1.3, blinkMinGap = 0.7
     /// 커서가 멈추면 아주 작게 시선을 옮긴다.
     private static let idleAfter = 1.2, idleGap: ClosedRange<Double> = 0.35...1.8
-    private static let idleAmplitude: CGFloat = 0.006
+    private static let idleAmplitude: CGFloat = 0.0015
     /// 오버레이를 가리지 않도록 살짝 투명하게.
     private static let restingOpacity: Float = 0.92
 
@@ -91,6 +91,9 @@ final class CharacterCompanion {
     struct Pose {
         let name: String
         let node: CGPoint       // 정면 대비 눈 한가운데의 변위(머리 캔버스 비율, y 아래)
+        /// 이 포즈에서 두 눈이 함께 움직일 수 있는 범위(왼·오른·위·아래, 머리 캔버스 비율).
+        /// 눈이 얼굴 밖으로 밀려 잘리거나 수염·입·볼터치 위로 미끄러지지 않게 빌드에서 잰 값.
+        var travel: (l: CGFloat, r: CGFloat, u: CGFloat, d: CGFloat) = (1, 1, 1, 1)
         let left: Eye, right: Eye
     }
 
@@ -233,8 +236,7 @@ final class CharacterCompanion {
                 CGPoint(x: extent.x * headMag * ux, y: (uy < 0 ? extent.up : extent.down) * headMag * uy))
     }
 
-    /// 머리 목표점 → 포즈. 거리로 고르면 원점에 더 가까운 대각선 포즈가 뽑혀서
-    /// 방향으로 고른다: 충분히 멀면 각도가 가장 가까운 포즈, 가까우면 정면. 둘 다 히스테리시스.
+    /// 머리 목표점 → 포즈. 눈 중심의 이동량 대신 3×3 방향 각도로 고른다: 충분히 멀면 각도가 가장 가까운 포즈, 가까우면 정면. 둘 다 히스테리시스.
     static func choosePose(for target: CGPoint, current: String, extent: Extent = Extent(),
                            sideAngles: [(name: String, angle: CGFloat)] = []) -> String {
         let q = CGPoint(x: target.x / extent.x, y: target.y / (target.y < 0 ? extent.up : extent.down))
@@ -245,6 +247,25 @@ final class CharacterCompanion {
         if current == "center" { return best.name }
         guard let now = sideAngles.first(where: { $0.name == current }) else { return best.name }
         return angleDiff(best.angle, angle) + headAngleHysteresis < angleDiff(now.angle, angle) ? best.name : current
+    }
+
+    /// 눈 중심의 변위는 얼굴 비대칭·정렬 오차도 포함한다. 방향 선택에는 3×3 포즈의 방향을 쓴다.
+    static func direction(for name: String) -> CGPoint {
+        CGPoint(x: name.contains("left") ? -1 : name.contains("right") ? 1 : 0,
+                y: name.contains("up") ? -1 : name.contains("down") ? 1 : 0)
+    }
+
+    /// 두 눈을 한 쌍으로 이동한다. 같은 배율로 제한해야 대각선의 방향·눈 간격이 보존된다.
+    static func eyeOffset(_ gaze: CGPoint, pose: Pose, front: Pose) -> CGPoint {
+        let perspective = min(1, pose.left.size.width / front.left.size.width,
+                              pose.right.size.width / front.right.size.width)
+        let x = gaze.x * perspective, y = gaze.y * perspective
+        let tr = pose.travel
+        let rx = min(eyeRangeX, x < 0 ? tr.l : tr.r)
+        let ry = min(y < 0 ? eyeRangeUp : eyeRangeDown, y < 0 ? tr.u : tr.d)
+        if (rx <= 0 && abs(x) > 1e-9) || (ry <= 0 && abs(y) > 1e-9) { return .zero }
+        let scale = max(1, hypot(x / max(rx, 1e-9), y / max(ry, 1e-9)))
+        return CGPoint(x: x / scale, y: y / scale)
     }
 
     private static func angleDiff(_ a: CGFloat, _ b: CGFloat) -> CGFloat {
@@ -265,19 +286,22 @@ final class CharacterCompanion {
         var d = target.eye
 
         // 커서가 멈춰 있으면 아주 작게 시선을 옮긴다(살아 있는 느낌)
-        if pointer != nil, t - pointerMovedAt > Self.idleAfter {
+        if !reduceMotion, pointer != nil, t - pointerMovedAt > Self.idleAfter {
             if t >= idleNext {
                 idleOffset = CGPoint(x: .random(in: -1...1) * Self.idleAmplitude,
                                      y: .random(in: -1...1) * Self.idleAmplitude * 0.6)
                 idleNext = t + .random(in: Self.idleGap)
             }
         } else { idleOffset = .zero }
-        d.x += idleOffset.x; d.y += idleOffset.y
+        // 미세 움직임도 커서 반대편으로 시선을 뒤집지 않는다.
+        d.x += idleOffset.x * min(1, abs(d.x) / Self.idleAmplitude)
+        d.y += idleOffset.y * min(1, abs(d.y) / Self.idleAmplitude)
 
         // 눈: 멈춰 있는 위치에서 충분히 벗어났을 때만 휙 옮긴다
         let off = hypot(d.x - eyeHold.x, d.y - eyeHold.y) / Self.eyeRangeX
         let since = t - lastDart
-        if since > Self.dartMinGap && (off > Self.dartThreshold || (off > Self.dartSmall && since > Self.dartRefresh)) {
+        let reversed = d.x * eyeHold.x < 0 || d.y * eyeHold.y < 0
+        if hypot(d.x, d.y) < 1e-6 || reversed || (since > Self.dartMinGap && (off > Self.dartThreshold || (off > Self.dartSmall && since > Self.dartRefresh))) {
             if off > Self.blinkGazeJump { startBlink() }
             eyeHold = d; lastDart = t
         }
@@ -291,16 +315,25 @@ final class CharacterCompanion {
         } else if wantedPose != pendingPose {
             if pendingPose == nil {
                 pendingAt = max(t + Self.headLag, swapAt + Self.headMinHold)
-                startBlink()
             }
             pendingPose = wantedPose
             eyeHold = d; lastDart = t
         }
-        if let next = pendingPose, t >= pendingAt {
-            shownPose = next; pendingPose = nil; swapAt = t
-        }
-
         eyeOpen = advanceBlink()
+        if reduceMotion {
+            shownPose = wantedPose; pendingPose = nil
+            eyeHold = target.eye; eyeOpen = 1
+        } else if let next = pendingPose {
+            // 최소 유지 시간이 끝나기 직전에 감는다. 자연 깜빡임 제한 때문에 열린 눈으로
+            // 교체되거나, 감았다가 다시 뜬 뒤 교체되던 문제를 막는다.
+            if t >= pendingAt - Self.blinkClose && (blinkStart < 0 || t - blinkStart >= Self.blinkClose + Self.blinkHold) {
+                blinkStart = t
+                eyeOpen = advanceBlink()
+            }
+            if t >= pendingAt && eyeOpen <= 0.12 {
+                shownPose = next; pendingPose = nil; swapAt = t
+            }
+        }
         let goal = rig?.poses[shownPose]?.node ?? .zero
         if reduceMotion {
             gaze.x = eyeHold; head.x = goal
@@ -356,10 +389,7 @@ final class CharacterCompanion {
         guard let rig, let pose = rig.poses[shownPose], let front = rig.poses["center"] else { return }
         let c = Self.canvasSize, s = c * rig.layout.headSize
 
-        // 얼굴 위 오프셋(커서 쪽)을 가동 범위 타원으로 제한
-        var ox = gaze.x.x, oy = gaze.x.y
-        let m = hypot(ox / Self.eyeRangeX, oy / (oy < 0 ? Self.eyeRangeUp : Self.eyeRangeDown))
-        if m > 1 { ox /= m; oy /= m }
+        let offset = Self.eyeOffset(gaze.x, pose: pose, front: front)
 
         CATransaction.begin()
         CATransaction.setDisableActions(true)
@@ -369,19 +399,13 @@ final class CharacterCompanion {
         headGroup.position = CGPoint(x: c / 2 + head.x.x * Self.headShift * s,
                                      y: c * (1 - rig.layout.headTop) - s / 2 - head.x.y * Self.headShift * s)
 
-        for (i, (eye, base)) in [(pose.left, front.left), (pose.right, front.right)].enumerated() {
-            // 얼굴 위에서 옮기는 양은 원근에 맞춰 줄인다: 좁아진(비스듬한) 먼 쪽 눈일수록 덜 움직인다.
-            // 먼 쪽 눈은 얼굴 가장자리에 붙어 있어서 바깥쪽으로 더 밀면 윤곽 밖으로 나가 가려진다.
-            let narrow = eye.size.width / base.size.width
-            let outward = (i == 0 ? -1 : 1) * ox > 0
-            let gx = outward && narrow < 0.8 ? ox * narrow * max(0, (narrow - 0.45) / 0.35) : ox * narrow
-            let gy = oy * eye.size.height / base.size.height
+        for (i, eye) in [pose.left, pose.right].enumerated() {
             let w = eye.size.width * s, h = eye.size.height * s * eyeOpen
             // 깜빡일 때는 아래쪽으로 약간 치우쳐 감긴다
-            let cy = eye.position.y + gy + (0.1 - 0.1 * eyeOpen) * eye.size.height
+            let cy = eye.position.y + offset.y + (0.1 - 0.1 * eyeOpen) * eye.size.height
             let l = eyeLayers[i]
             l.bounds = CGRect(x: 0, y: 0, width: w, height: max(h, 0.5))
-            l.position = CGPoint(x: (eye.position.x + gx) * s, y: (1 - cy) * s)
+            l.position = CGPoint(x: (eye.position.x + offset.x) * s, y: (1 - cy) * s)
             l.setAffineTransform(CGAffineTransform(rotationAngle: -eye.rotation * .pi / 180))
         }
         CATransaction.commit()
@@ -428,7 +452,11 @@ final class CharacterCompanion {
         var poses: [String: Pose] = [:]
         for (name, p) in raw {
             let eyes = p["eyes"] as? [String: Any] ?? [:]
-            poses[name] = Pose(name: name, node: point(p["node"]), left: eye(eyes["left"]), right: eye(eyes["right"]))
+            var pose = Pose(name: name, node: point(p["node"]), left: eye(eyes["left"]), right: eye(eyes["right"]))
+            if let t = p["travel"] as? [String: Double] {
+                pose.travel = (CGFloat(t["l"] ?? 1), CGFloat(t["r"] ?? 1), CGFloat(t["u"] ?? 1), CGFloat(t["d"] ?? 1))
+            }
+            poses[name] = pose
         }
         let l = root["layout"] as? [String: Double] ?? [:]
         let defaults = Layout()
@@ -438,7 +466,7 @@ final class CharacterCompanion {
         let extent = Extent(x: nodes.map { abs($0.x) }.max() ?? 1, up: -(nodes.map(\.y).min() ?? -1),
                             down: nodes.map(\.y).max() ?? 1)
         let sideAngles = poses.values.filter { $0.name != "center" }.map { pose in
-            let q = CGPoint(x: pose.node.x / extent.x, y: pose.node.y / (pose.node.y < 0 ? extent.up : extent.down))
+            let q = direction(for: pose.name)
             return (name: pose.name, angle: atan2(q.y, q.x))
         }.sorted { $0.name < $1.name }
 

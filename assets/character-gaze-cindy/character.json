@@ -10,5 +10,14 @@
   "layout": {
     "headSize": 0.66,
     "headTop": 0.17
+  },
+  "mirrorLeft": false,
+  "preserveEyeSpacing": true,
+  "poseGuide": true,
+  "sourceAtlas": "../character-redraw-v2/cindy-atlas.png",
+  "sourcePoseOverrides": {
+    "up-left": "../character-redraw-v2/cindy-up-left.png",
+    "down-left": "../character-redraw-v2/cindy-down-left.png",
+    "down-right": "../character-redraw-v2/cindy-down-right.png"
   }
 }

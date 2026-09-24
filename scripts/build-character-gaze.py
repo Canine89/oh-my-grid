@@ -84,7 +84,7 @@ def normalize_head(im: Image.Image, *others: Image.Image) -> list:
     return result
 
 
-def extract_eye(sheet: Image.Image, box, pad=10, comp: np.ndarray = None) -> Image.Image:
+def extract_eye(sheet: Image.Image, box, pad=10, comp: np.ndarray = None, body: np.ndarray = None):
     """피부 위의 눈을 알파가 있는 스프라이트로 떼어낸다(가장자리 그림자 포함).
 
     피부색 S 위에 전경 F 가 알파 a 로 얹혔다고 보고, 휘도로 a 를 구한 뒤 F 를 역산한다.
@@ -110,14 +110,26 @@ def extract_eye(sheet: Image.Image, box, pad=10, comp: np.ndarray = None) -> Ima
                   (crop - (1 - alpha[..., None]) * skin) / np.maximum(alpha[..., None], 0.02), 0)
     rgba = np.dstack([np.clip(fg, 0, 255), alpha * 255]).astype(np.uint8)
     out = Image.fromarray(rgba)
-    # 비스듬한 레퍼런스에서 뗀 눈은 기울어 있다 → 세로로 세운다(포즈별 기울기는 런타임이 따로 준다)
-    ys, xs = np.nonzero(core)
+    # 눈 몸체(속눈썹 제외)로 기울기를 재서 세로로 세운다(포즈별 기울기는 런타임이 따로 준다)
+    body_c = np.pad(body, pad)[y0:y1 + 2 * pad, x0:x1 + 2 * pad] if body is not None else core
+    ys, xs = np.nonzero(body_c)
     vals, vecs = np.linalg.eigh(np.cov(np.vstack([xs - xs.mean(), ys - ys.mean()])))
     major = vecs[:, 1] if vecs[1, 1] >= 0 else -vecs[:, 1]
     tilt = float(np.degrees(np.arctan2(-major[0], major[1])))
+    body_im = Image.fromarray(body_c.astype(np.uint8) * 255)
     if abs(tilt) > 2:
         out = out.rotate(tilt, resample=Image.BICUBIC, expand=True)
-    return out.crop(out.getbbox())
+        body_im = body_im.rotate(tilt, resample=Image.NEAREST, expand=True)
+    box2 = out.getbbox()
+    out, body_im = out.crop(box2), body_im.crop(box2)
+    # 런타임은 스프라이트 가운데를 눈 위치에 둔다 → 몸체 가운데가 스프라이트 가운데가 되게 여백을 넣는다
+    by, bx = np.nonzero(np.asarray(body_im) > 127)
+    cx, cy = (bx.min() + bx.max() + 1) / 2, (by.min() + by.max() + 1) / 2
+    half_w = max(cx, out.width - cx); half_h = max(cy, out.height - cy)
+    canvas = Image.new("RGBA", (round(2 * half_w), round(2 * half_h)))
+    canvas.alpha_composite(out, (round(half_w - cx), round(half_h - cy)))
+    ratio = {"w": canvas.width / (bx.max() - bx.min() + 1), "h": canvas.height / (by.max() - by.min() + 1)}
+    return canvas, ratio
 
 
 def components(mask: np.ndarray, min_size: int) -> list:
@@ -140,7 +152,7 @@ def face_mask(im: Image.Image) -> np.ndarray:
     return np.logical_or.reduce(parts) if parts else skin
 
 
-def find_eye_blobs(ref: Image.Image, lashes: bool = False) -> list:
+def find_eye_blobs(ref: Image.Image) -> list:
     """눈을 그려 넣은 머리에서 두 눈의 픽셀 영역(속눈썹 포함).
 
     눈 = 얼굴 피부(가장 큰 피부 덩어리들)에 둘러싸인 어두운 세로 덩어리. 머리핀·안경테·수염처럼
@@ -175,8 +187,17 @@ def find_eye_blobs(ref: Image.Image, lashes: bool = False) -> list:
     comps = sorted(comps, key=lambda c: -c.sum())[:2]
     if len(comps) < 2:
         raise RuntimeError(f"눈 두 개를 찾지 못했다({len(comps)}개)")
-    # 속눈썹이 있는 캐릭터만(character.json "eyelashes": true). 앞머리가 눈 바로 위에 있으면 머리카락 끝을 속눈썹으로 착각한다.
-    return [attach_lashes(c, dark) for c in comps] if lashes else comps
+    return comps
+
+
+def with_lashes(ref: Image.Image, bodies: list, lashes: bool) -> list:
+    """지울 영역·스프라이트 알파용: 눈 몸체 + 속눈썹 획. 크기·기울기는 몸체로만 잰다(속눈썹을 넣으면 눈이 기운다).
+    속눈썹이 있는 캐릭터만(character.json "eyelashes": true) — 앞머리가 눈 바로 위면 머리카락 끝을 속눈썹으로 착각한다."""
+    if not lashes:
+        return bodies
+    a = np.asarray(ref).astype(float)
+    dark = ((a[..., :3] @ [0.299, 0.587, 0.114]) < 90) & (a[..., 3] > 200)
+    return [attach_lashes(c, dark) for c in bodies]
 
 
 def fill_holes(mask: np.ndarray) -> np.ndarray:
@@ -271,9 +292,12 @@ def detect_eyes(comps: list, sprite_core: dict) -> dict:
         eyes.append({
             "x": mx / SIZE, "y": my / SIZE, "rot": rot,
             # 스프라이트는 테두리 그림자까지 포함하므로 검출한 눈 몸체 크기를 스프라이트 크기로 늘린다
-            "w": core_w / SIZE * sprite_core["w"], "h": core_h / SIZE * sprite_core["h"],
+            "cw": core_w, "ch": core_h,
         })
     left, right = sorted(eyes, key=lambda e: e["x"])
+    for side, e in (("left", left), ("right", right)):
+        e["w"] = e["cw"] / SIZE * sprite_core[side]["w"]
+        e["h"] = e["ch"] / SIZE * sprite_core[side]["h"]
     r4 = lambda v: round(float(v), 4)
     return {
         side: {"pos": [r4(e["x"]), r4(e["y"])], "size": [r4(e["w"]), r4(e["h"])], "rot": round(e["rot"], 1)}
@@ -288,11 +312,52 @@ def sprite_core_ratio(eye: Image.Image) -> dict:
     return {"w": eye.width / (xs.max() - xs.min() + 1), "h": eye.height / (ys.max() - ys.min() + 1)}
 
 
+def eye_travel(head: Image.Image, face: np.ndarray, eyes: dict, ratios: dict, limit: float = 0.05) -> dict:
+    """이 포즈에서 두 눈이 함께 움직일 수 있는 범위(캔버스 비율, 왼·오른·위·아래).
+
+    눈 몸체가 맨 피부 안에 머물고, 머리 그림에 남은 얼굴 표시(입·볼터치·수염·안경테 등)와 새로 겹치지 않는
+    만큼만. 먼 쪽 눈이 얼굴 밖으로 밀려 잘리거나 눈이 수염 위로 미끄러지던 문제를 막는다.
+    두 눈 중 더 좁은 쪽에 맞춘다(같은 양만 움직여야 사시가 안 된다).
+    """
+    a = np.asarray(head).astype(int)
+    r, g = a[..., 0], a[..., 1]
+    bare = face & (r - g < 40)                      # 볼터치 분홍 제외
+    marks = fill_holes(dilate(face, 6)) & ~bare     # 얼굴 안의 피부가 아닌 것
+    allowed = bare & ~dilate(marks, 3)
+    maxpx = round(limit * SIZE)
+    out = {}
+    for key, (dx, dy) in {"l": (-1, 0), "r": (1, 0), "u": (0, -1), "d": (0, 1)}.items():
+        best = maxpx
+        for side in ("left", "right"):
+            e = eyes[side]
+            cx, cy = e["pos"][0] * SIZE, e["pos"][1] * SIZE
+            bw = e["size"][0] / ratios[side]["w"] * SIZE / 2 + 1
+            bh = e["size"][1] / ratios[side]["h"] * SIZE / 2 + 1
+            y0, y1 = max(0, int(cy - bh - maxpx - 2)), int(cy + bh + maxpx + 3)
+            x0, x1 = max(0, int(cx - bw - maxpx - 2)), int(cx + bw + maxpx + 3)
+            sub = allowed[y0:y1, x0:x1]
+            sy, sx = np.mgrid[y0:y0 + sub.shape[0], x0:x0 + sub.shape[1]]
+            ellipse = lambda ex, ey: ((sx - ex) / bw) ** 2 + ((sy - ey) / bh) ** 2 <= 1
+            base_bad = (ellipse(cx, cy) & ~sub).sum()   # 모델이 원래 겹치게 그린 만큼은 허용
+            k = 0
+            slack = max(3, 0.03 * ellipse(cx, cy).sum())  # 가장자리 몇 픽셀 스치는 건 허용
+            while k < best and (ellipse(cx + (k + 1) * dx, cy + (k + 1) * dy) & ~sub).sum() <= base_bad + slack:
+                k += 1
+            best = min(best, k)
+        out[key] = round(best / SIZE, 4)
+    return out
+
+
 # ── 구(球) 눈 모델 ─────────────────────────────────────────────────────
 # 포즈마다 이미지 모델이 그린 눈은 간격·크기가 조금씩 달라서(위를 보면 벌어지고, 좌우 대각선이 비대칭)
 # 머리를 바꿀 때 눈이 벌어졌다 좁아진다. 머리를 구로 보고 두 눈을 표면의 고정된 두 점으로 둔 뒤,
 # 포즈마다 요·피치만 검출한 눈 한가운데 위치에서 역산한다. 간격·먼 쪽 눈 압축·눈선 기울기는 모두 이 모델에서 나온다.
 # 좌표: 머리 캔버스 비율, x 오른쪽, y 아래, z 화면 밖(보는 사람 쪽).
+# 돌아간 쪽으로 눈이 더 갈 수 있는 최대량(캔버스 비율)
+TURNED_TRAVEL = 0.006
+# 머리 각도표에서 잰 정면 대비 눈 간격(좌우 대칭으로 평균). scripts 는 assets/pose-guide/measure.json 에서 다시 잴 수 있다.
+CHART_GAP = {"center": 1.0, "left": 0.85, "right": 0.85, "up": 0.95, "down": 0.95,
+             "up-left": 0.82, "up-right": 0.82, "down-left": 0.82, "down-right": 0.82}
 SPHERE_CENTER = (0.5, 0.5)  # 머리 높이를 0.1~0.9 로 맞췄으므로 가운데
 SPHERE_R = 0.4
 
@@ -365,25 +430,29 @@ def main():
     else:
         sheet = normalize_head(clean(Image.open(art / "eyes-ref/head-center.png")))[0]
     boxes = config.get("eyeBoxes")
+    lashes = config.get("eyelashes", False)
+    eyes, ratios = {}, {}
     if boxes:
-        eyes = {side: extract_eye(sheet, tuple(box)) for side, box in boxes.items()}
+        for side, box in boxes.items():
+            eyes[side], ratios[side] = extract_eye(sheet, tuple(box))
     else:
-        found = sorted(find_eye_blobs(sheet, lashes=config.get("eyelashes", False)), key=lambda c: np.nonzero(c)[1].mean())
-        eyes = {}
-        for side, c in zip(("left", "right"), found):
-            ys, xs = np.nonzero(c)
+        bodies = sorted(find_eye_blobs(sheet), key=lambda c: np.nonzero(c)[1].mean())
+        fulls = with_lashes(sheet, bodies, lashes)
+        for side, body, full in zip(("left", "right"), bodies, fulls):
+            ys, xs = np.nonzero(full)
             box = (int(xs.min()), int(ys.min()), int(xs.max()) + 1, int(ys.max()) + 1)
-            eyes[side] = extract_eye(sheet, box, comp=c)
+            eyes[side], ratios[side] = extract_eye(sheet, box, comp=full, body=body)
             print(f"레퍼런스 {side} 눈:", box)
     for side, eye in eyes.items():
         eye.save(out / f"eye-{side}.png")
-    core = {k: np.mean([sprite_core_ratio(e)[k] for e in eyes.values()]) for k in ("w", "h")}
+    core = ratios
     poses = {}
     for name, (dx, dy) in DIRS.items():
         # 머리 그림은 눈을 그려 넣은 그림에서 눈을 지워 만든다. 원래 눈 없는 머리를 쓰면 이미지 모델이 다시 그리며
         # 앞머리 모양이 조금 달라져서, 잰 눈 위치가 다른 앞머리 밑으로 들어가 잘린다(특히 먼 쪽 눈).
         ref = normalize_head(clean(Image.open(art / "eyes-ref" / f"head-{name}.png")))[0]
-        comps = find_eye_blobs(ref, lashes=config.get("eyelashes", False))
+        bodies = find_eye_blobs(ref)
+        comps = with_lashes(ref, bodies, lashes)
         # 클레이 눈은 피부에 옅은 그림자 테두리를 남기므로 넉넉히(8px) 지운다. 좁으면 눈 자리가 보조개처럼 남는다.
         # 얼굴 가장자리에 붙은 먼 쪽 눈은 머리카락 쪽으로 번진 어두운 가장자리도 함께 지운다.
         protect = hair_mask(ref, comps)
@@ -394,7 +463,7 @@ def main():
         # 눈은 이 마스크 안에만 그린다: 고개를 숙이거나 돌리면 앞머리·볼 뒤로 자연스럽게 가려진다
         mask = Image.fromarray(dilate(face, 2).astype(np.uint8) * 255).filter(ImageFilter.GaussianBlur(1))
         Image.merge("RGBA", [mask, mask, mask, mask]).save(out / f"face-{name}.png")
-        poses[name] = {"dir": [dx, dy], "eyes": detect_eyes(comps, core)}
+        poses[name] = {"dir": [dx, dy], "eyes": detect_eyes(bodies, core)}
     # 포즈의 실제 방향: 이름표(dir)가 아니라 그림에서 잰 눈 한가운데의 위치를 쓴다.
     mid = lambda e: ((e["left"]["pos"][0] + e["right"]["pos"][0]) / 2, (e["left"]["pos"][1] + e["right"]["pos"][1]) / 2)
     cx, cy = mid(poses["center"]["eyes"])
@@ -402,20 +471,52 @@ def main():
         mx, my = mid(pose["eyes"])
         pose["node"] = [round(mx - cx, 4), round(my - cy, 4)]
     sphere = fit_sphere(poses["center"]["eyes"])
+    ce = poses["center"]["eyes"]
+    front_gap = np.hypot(*(np.array(ce["right"]["pos"]) - ce["left"]["pos"]))
+    pose_name = lambda pose: next(n for n, p in poses.items() if p is pose)
     for pose in poses.values():
         yaw, pitch = solve_angles(sphere, pose["node"])
         pose["yaw"], pose["pitch"] = round(yaw, 4), round(pitch, 4)
-        # 눈 위치·크기·기울기는 그 포즈 그림에 이미지 모델이 그린 눈을 그대로 쓴다(구 모델로 통째로 다시 계산하면
-        # 그림과 어긋나 눈이 앞머리로 떠오른다). 구 모델은 포즈 간 눈 사이 간격을 맞추는 데만 쓴다:
-        # 두 눈의 가운데와 눈선 방향은 그대로 두고 간격만 모델 값으로 늘리거나 줄인다.
-        e, m = pose["eyes"], model_eyes(sphere, yaw, pitch)
+        # 눈 위치·크기·기울기는 그 포즈 그림에 이미지 모델이 그린 눈을 그대로 쓰되, 두 눈 사이 간격만
+        # 머리 각도표(assets/pose-guide, 사용자가 준 3×3 표)의 비율로 맞춘다: 정면 대비 좌우 0.85, 대각선 0.82,
+        # 위·아래 0.95. 모델은 포즈마다 간격을 제각각(0.68~0.98), 좌우도 비대칭으로 그렸다.
+        # 두 눈의 가운데와 눈선 방향은 그대로 둔다(입·볼터치·안경과 어긋나지 않게).
+        e = pose["eyes"]
         L, R = np.array(e["left"]["pos"]), np.array(e["right"]["pos"])
         gap_det = np.hypot(*(R - L))
-        gap_mod = np.hypot(*(np.array(m["right"]) - m["left"]))
-        mid, half = (L + R) / 2, (R - L) / 2 * gap_mod / gap_det
+        # 새로 그린 일관된 3×3 atlas는 눈·안경·얼굴이 함께 회전한다.
+        # 그 원근을 다시 일률적으로 늘리면 눈이 안경/얼굴과 어긋나므로 검수한 원본 간격을 보존한다.
+        gap_target = gap_det if config.get("preserveEyeSpacing", True) else front_gap * CHART_GAP[pose_name(pose)]
+        mid, half = (L + R) / 2, (R - L) / 2 * gap_target / gap_det
         e["left"]["pos"] = [round(float(v), 4) for v in mid - half]
         e["right"]["pos"] = [round(float(v), 4) for v in mid + half]
-        e["gapScale"] = round(float(gap_mod / gap_det), 3)
+        e["gapScale"] = round(float(gap_target / gap_det), 3)
+    # 포즈마다 눈이 움직일 수 있는 범위(간격 조정 뒤의 최종 눈 위치 기준)
+    for name, pose in poses.items():
+        head = Image.open(out / f"head-{name}.png").convert("RGBA")
+        pose["travel"] = eye_travel(head, face_mask(head), pose["eyes"], core)
+        # 머리가 이미 돌아간 쪽으로는 눈을 거의 더 보내지 않는다(머리 방향이 대신 말해 준다).
+        # 더 보내면 먼 쪽 눈이 얼굴 가장자리에 작게 몰리고, 원래 머리카락에 걸친 눈은 계산이 막지 못했다.
+        dx, dy = pose["dir"]
+        toward = {"r": dx > 0, "l": dx < 0, "d": dy > 0, "u": dy < 0}
+        for k, turned in toward.items():
+            if turned:
+                pose["travel"][k] = min(pose["travel"][k], TURNED_TRAVEL)
+    # 왼쪽 계열 그림이 오른쪽의 좌우 반전이면(mirrorLeft) 눈 데이터도 오른쪽 값을 그대로 반전해 쓴다.
+    # 따로 재면 정면 눈 가운데가 조금만 치우쳐도 간격 보정이 달라져, 왼쪽을 볼 때 눈이 벌어졌다.
+    if config.get("mirrorLeft", False):
+        # 머리 그림은 캔버스 가운데 기준으로 반전된 것과 같다(정렬이 무게중심을 가운데에 둔다) → x 를 1-x 로.
+        flip = lambda e: {"pos": [round(1 - e["pos"][0], 4), e["pos"][1]], "size": e["size"], "rot": -e["rot"]}
+        for left in ("left", "up-left", "down-left"):
+            src = poses[left.replace("left", "right")]
+            poses[left] = {
+                "dir": [-src["dir"][0], src["dir"][1]],
+                "node": [-src["node"][0], src["node"][1]],  # 포즈 선택도 좌우 대칭으로
+                "yaw": -src["yaw"], "pitch": src["pitch"],
+                "travel": {"l": src["travel"]["r"], "r": src["travel"]["l"], "u": src["travel"]["u"], "d": src["travel"]["d"]},
+                "eyes": {"left": flip(src["eyes"]["right"]), "right": flip(src["eyes"]["left"]),
+                         "gapScale": src["eyes"].get("gapScale", 1)},
+            }
     rig = {"id": config["id"], "name": config["name"], "layout": config["layout"], "poses": poses, "sphere": {k: (round(v, 5) if isinstance(v, float) else v) for k, v in sphere.items()}}
     text = json.dumps(rig, indent=2, ensure_ascii=False)
     (out / "poses.json").write_text(text + "\n")
@@ -446,7 +547,7 @@ def export_app(art: Path, dest: Path, size: int = 256):
     for side in ("left", "right"):
         Image.open(runtime / f"eye-{side}.png").save(dest / f"Character-{cid}-Eye-{side}.png")
     slim = {"id": cid, "name": config["name"], "layout": config["layout"],
-            "poses": {n: {"node": p["node"], "eyes": {s: p["eyes"][s] for s in ("left", "right")}}
+            "poses": {n: {"node": p["node"], "travel": p["travel"], "eyes": {s: p["eyes"][s] for s in ("left", "right")}}
                       for n, p in rig["poses"].items()}}
     (dest / f"Character-{cid}.json").write_text(json.dumps(slim, ensure_ascii=False, indent=1) + "\n")
     manifest = dest / "Characters.json"

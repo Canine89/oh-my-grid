@@ -38,7 +38,7 @@ document.write(`<script src="${DIR}/runtime/poses.js"><\/script>`);
  *    눈이 먼저 가고 머리가 뒤따른다. 시선을 크게 바꿀 때 깜빡인다.
  *
  * eyes : 커서 쪽 눈 오프셋 목표가 지금 멈춰 있는 위치에서 충분히 벗어나면 그때만 휙 옮긴다(dart → hold).
- * head : 커서 방향·거리로 정한 목표점에 가장 가까운 포즈(측정한 node, 히스테리시스). 포즈가 바뀌면
+ * head : 커서 방향·거리로 정한 목표점에 같은 방향의 포즈(3×3 방향, 히스테리시스). 포즈가 바뀌면
  *        눈이 먼저 옮겨가고 깜빡이기 시작하며, 눈이 거의 감긴 순간 머리를 바로 교체한다.
  *        머리 위치는 새 포즈 쪽으로 살짝 넘쳤다 돌아오는 스프링으로 튕긴다.
  */
@@ -59,14 +59,15 @@ const DART = { threshold: 0.35, small: 0.12, refresh: 0.45, minGap: 0.11 };  // 
 const HEAD_LAG = 0.08;            // 눈이 먼저 가고 이만큼 뒤에 머리를 교체(깜빡임이 거의 감긴 때)
 const HEAD_SWAP = 0;              // 머리 교체 크로스페이드(초): 0 = 바로 교체. 섞으면 두 얼굴이 겹친 잔상이 보인다
 const HEAD_MIN_HOLD = 0.2;        // 머리를 연달아 바꾸지 않는 최소 간격
-const HEAD_FREQ = 3.2, HEAD_ZETA = 0.5;   // 교체 뒤 머리 위치가 튕겼다 자리 잡는 스프링
+const HEAD_FREQ = 3.2, HEAD_ZETA = 0.85;   // 교체 뒤 머리 위치가 튕겼다 자리 잡는 스프링
 const HEAD_TURN_AT = 0.42, HEAD_TURN_HYST = 0.06;  // 머리 목표가 끝 포즈의 이 비율을 넘으면 돌린다(±여유)
 const HEAD_ANGLE_HYST = 9 * Math.PI / 180;        // 새 방향 포즈가 이만큼 더 맞아야 바꾼다(경계 떨림 방지)
-const EYE_RANGE = { x: 0.034, up: 0.02, down: 0.024 };  // 얼굴 위에서 눈이 움직일 수 있는 범위
-const HEAD_SHIFT = 0.18;          // 머리 전체가 시선 쪽으로 밀리는 비율(시차)
-const BLINK = { close: 0.10, hold: 0.05, open: 0.15, interval: [1.2, 6.5], gazeJump: 1.3, minGap: 0.7 };  // gazeJump: 가동 범위 배수
-const IDLE = { after: 1.2, gap: [0.35, 1.8], amp: 0.006 };  // 커서가 멈추면 미세 도약운동
+const EYE_RANGE = { x: 0.018, up: 0.012, down: 0.014 };  // 얼굴 위에서 눈이 움직일 수 있는 범위
+const HEAD_SHIFT = 0.08;          // 머리 전체가 시선 쪽으로 밀리는 비율(시차)
+const BLINK = { close: 0.04, hold: 0.06, open: 0.08, interval: [1.2, 6.5], gazeJump: 1.3, minGap: 0.7 };  // gazeJump: 가동 범위 배수
+const IDLE = { after: 1.2, gap: [0.35, 1.8], amp: 0.0015 };  // 커서가 멈추면 미세 도약운동
 
+const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
 const POSES = RIG.poses, NAMES = Object.keys(POSES);
 const NODE = Object.fromEntries(NAMES.map(n => [n, POSES[n].node]));
 // 머리가 돌 수 있는 끝(가장 바깥 node)
@@ -148,7 +149,12 @@ function targets() {
 // 방향으로 고른다: 목표가 충분히 멀면 각도가 가장 가까운 포즈, 가까우면 정면. 둘 다 여유(히스테리시스)를 둔다.
 const norm = (p) => [p[0] / EXT.x, p[1] / (p[1] < 0 ? EXT.up : EXT.down)];
 const SIDE = NAMES.filter(n => n !== "center");
-const NODE_ANGLE = Object.fromEntries(SIDE.map(n => { const q = norm(NODE[n]); return [n, Math.atan2(q[1], q[0])]; }));
+// 눈 중심은 비대칭 머리의 정렬에도 움직이므로 포즈 선택의 방향으로 해석하지 않는다.
+const NODE_ANGLE = Object.fromEntries(SIDE.map(n => {
+  const x = n.includes("left") ? -1 : n.includes("right") ? 1 : 0;
+  const y = n.includes("up") ? -1 : n.includes("down") ? 1 : 0;
+  return [n, Math.atan2(y, x)];
+}));
 const angDiff = (a, b) => Math.abs(((a - b) % (2 * Math.PI) + 3 * Math.PI) % (2 * Math.PI) - Math.PI);
 function chooseNode(p) {
   const q = norm(p), mag = Math.hypot(q[0], q[1]), ang = Math.atan2(q[1], q[0]);
@@ -162,7 +168,7 @@ function chooseNode(p) {
 // ── 한 프레임 ────────────────────────────────────────────────────────
 function startBlink(t) {
   const b = state.blink;
-  if (b.start < 0 && t - b.last > BLINK.minGap) b.start = t;
+  if (!reducedMotion.matches && b.start < 0 && t - b.last > BLINK.minGap) b.start = t;
 }
 
 function dart(d, t) {
@@ -177,19 +183,20 @@ function update(dt) {
   let d = T.eye;
 
   // 커서가 멈춰 있으면 아주 작게 시선을 옮긴다(살아 있는 느낌)
-  if (state.pointer && t - state.pointerMovedAt > IDLE.after) {
+  if (!reducedMotion.matches && state.pointer && t - state.pointerMovedAt > IDLE.after) {
     if (t >= state.idle.next) {
       state.idle.offset = [rand(-1, 1) * IDLE.amp, rand(-1, 1) * IDLE.amp * 0.6];
       state.idle.next = t + rand(...IDLE.gap);
     }
   } else state.idle.offset = [0, 0];
-  d = [d[0] + state.idle.offset[0], d[1] + state.idle.offset[1]];
+  d = d.map((v, i) => v + state.idle.offset[i] * Math.min(1, Math.abs(v) / IDLE.amp));
   state.eyeTarget = d; state.headTarget = T.head;
 
   // 눈: 멈춰 있는 위치에서 충분히 벗어났을 때만 휙 옮긴다. 조금 벗어난 채 오래 있으면 작게 맞춘다.
   const off = Math.sqrt(dist2(d, state.eyeHold)) / EYE_RANGE.x;
   const since = t - state.lastDart;
-  if (since > DART.minGap && (off > DART.threshold || (off > DART.small && since > DART.refresh))) {
+  const reversed = d.some((v, i) => v * state.eyeHold[i] < 0);
+  if (Math.hypot(...d) < 1e-6 || reversed || (since > DART.minGap && (off > DART.threshold || (off > DART.small && since > DART.refresh)))) {
     if (off > BLINK.gazeJump) startBlink(t);
     dart(d, t);
   }
@@ -202,16 +209,28 @@ function update(dt) {
     // 교체가 계속 미뤄져, 커서는 왼쪽인데 머리는 오른쪽을 보는 상태가 길게 남는다.
     if (!P.pending) {
       P.pendingAt = Math.max(t + HEAD_LAG, P.swapAt + HEAD_MIN_HOLD);
-      startBlink(t);
     }
     P.pending = want;
     dart(d, t);
   }
-  if (P.pending && t >= P.pendingAt) {
-    P.from = P.shown; P.shown = P.pending; P.pending = null; P.swapAt = t;
-  }
-
   state.eyeOpen = advanceBlink();
+  if (reducedMotion.matches) {
+    P.shown = want; P.pending = null;
+    state.eyeHold = T.eye; state.eyeOpen = 1;
+    state.gaze.x = [...T.eye]; state.gaze.v = [0, 0];
+    state.head.x = [...NODE[P.shown]]; state.head.v = [0, 0];
+    return;
+  }
+  if (P.pending) {
+    const b = state.blink;
+    if (t >= P.pendingAt - BLINK.close && (b.start < 0 || t - b.start >= BLINK.close + BLINK.hold)) {
+      b.start = t;
+      state.eyeOpen = advanceBlink();
+    }
+    if (t >= P.pendingAt && state.eyeOpen <= 0.12) {
+      P.from = P.shown; P.shown = P.pending; P.pending = null; P.swapAt = t;
+    }
+  }
   criticalSpring(state.gaze, state.eyeHold, EYE_HALFLIFE, dt);
   dampedSpring(state.head, NODE[P.shown], HEAD_FREQ, HEAD_ZETA, dt);
 }
@@ -222,25 +241,22 @@ function layout() {
   const live = P.from && k < 1 ? [[P.from, 1 - k], [P.shown, k]] : [[P.shown, 1]];
   const blend = (f) => live.reduce((acc, [n, x]) => acc + f(POSES[n].eyes) * x, 0);
 
-  // 얼굴 위 오프셋(커서 쪽)을 가동 범위 타원으로 제한
-  let [ox, oy] = state.gaze.x;
-  const ry = oy < 0 ? EYE_RANGE.up : EYE_RANGE.down, m = Math.hypot(ox / EYE_RANGE.x, oy / ry);
-  if (m > 1) { ox /= m; oy /= m; }
-
-  // 눈 위치·크기·기울기는 포즈마다 그림에 그려진 눈(빌드에서 검출, 간격만 포즈 간에 맞춤)을 쓴다.
-  // 얼굴 위에서 옮기는 양은 원근에 맞춰 줄인다: 좁아진(비스듬한) 먼 쪽 눈일수록 덜 움직인다.
-  const front = POSES.center.eyes;
-  const eyes = ["left", "right"].map(side => {
-    const w = blend(e => e[side].size[0]), h = blend(e => e[side].size[1]);
-    // 먼 쪽 눈(좁아진 눈)은 얼굴 가장자리에 붙어 있어서 바깥쪽으로 더 밀면 윤곽 밖으로 나가 가려진다(눈이 하나만 보임)
-    const narrow = w / front[side].size[0], outward = (side === "left" ? -1 : 1) * Math.sign(ox) > 0;
-    const gx = outward && narrow < 0.8 ? ox * narrow * Math.max(0, (narrow - 0.45) / 0.35) : ox * narrow;
-    return {
-      side, w, h, rot: blend(e => e[side].rot),
-      x: blend(e => e[side].pos[0]) + gx,
-      y: blend(e => e[side].pos[1]) + oy * h / front[side].size[1],
-    };
-  });
+  // 두 눈에 같은 변위를 적용한다. 방향과 눈 간격을 보존하며 좁은 쪽의 안전 범위에 맞춘다.
+  const front = POSES.center.eyes, pose = POSES[P.shown];
+  const perspective = Math.min(1, ...["left", "right"].map(s => pose.eyes[s].size[0] / front[s].size[0]));
+  let [ox, oy] = state.gaze.x.map(v => v * perspective);
+  const tr = pose.travel || { l: 1, r: 1, u: 1, d: 1 };
+  const rx = Math.min(EYE_RANGE.x, ox < 0 ? tr.l : tr.r);
+  const ry = Math.min(oy < 0 ? EYE_RANGE.up : EYE_RANGE.down, oy < 0 ? tr.u : tr.d);
+  const m = Math.max(1, Math.hypot(ox / Math.max(rx, 1e-9), oy / Math.max(ry, 1e-9)));
+  if ((rx <= 0 && Math.abs(ox) > 1e-9) || (ry <= 0 && Math.abs(oy) > 1e-9)) { ox = 0; oy = 0; }
+  else { ox /= m; oy /= m; }
+  const eyes = ["left", "right"].map(side => ({
+    side, w: blend(e => e[side].size[0]), h: blend(e => e[side].size[1]),
+    rot: blend(e => e[side].rot),
+    x: blend(e => e[side].pos[0]) + ox,
+    y: blend(e => e[side].pos[1]) + oy,
+  }));
   const shift = [state.head.x[0] * HEAD_SHIFT, state.head.x[1] * HEAD_SHIFT];
   return { live, eyes, shift, offset: [ox, oy], clamped: m > 1 };
 }
@@ -248,6 +264,7 @@ function layout() {
 // 매 프레임 update 에서 진행한다(그리지 않는 프레임에도 깜빡임 상태가 멈추지 않게)
 function advanceBlink() {
   const b = state.blink, t = state.time;
+  if (reducedMotion.matches) { b.start = -1; return 1; }
   if (b.start < 0 && t >= b.next) b.start = t;
   if (b.start < 0) return 1;
   const k = t - b.start, { close, hold, open } = BLINK;

@@ -22,3 +22,6 @@ dist/
 # 로컬 API 키(절대 커밋 금지)
 .env*
 __pycache__/
+
+# 생성 과정에서 보관한 미채택 시안(최종 에셋은 별도 추적)
+assets/character-gaze-*/rejected/

@@ -1,75 +1,116 @@
 ---
 name: clay-gaze-character
-description: Make a cursor-tracking "face" companion from one character image (clay/3D style, dot or button eyes) — generate 9 head directions with an image model, cut out the eyes, and play it with the dart-and-hold / snap-and-blink gaze model in the web preview and the app (CharacterCompanion). Use for 캐릭터 추가, 얼굴이 마우스 따라보기, 시선 추적 에셋, 캐릭터 선택 메뉴.
+description: Create and rebuild this project's cursor-tracking clay head assets from a strict 3×3 orientation chart, preserve the drawn eye geometry, and verify the web/app player. Use for 캐릭터 추가, 얼굴 시선 추적, 캐릭터 에셋 재생성, 눈 위치 수정, CharacterCompanion, 캐릭터 선택 메뉴. Artwork-only requests do not authorize app integration or deployment.
 ---
 
 # Clay gaze character
 
-A character is a **floating head only** (no upper body — the user found busts awkward on the overlay).
-The head swaps between 9 pre-drawn directions; the eyes are separate sprites that move on the face.
-Everything below was reached by user feedback on real runs; don't "simplify" back to the rejected versions.
+Use the approved atlas workflow below for every new or redrawn character. The user rejected the old assets themselves, not just their motion. Do not restore the blank-head-first generator, mirrored left poses, forced eye-spacing ratios, or sphere-derived eye positions. Fix a wrong drawing by redrawing it.
 
-## Files
+Preserve existing worktree changes. Keep artwork scoped to the requested characters. Integrate or deploy when the user requests it; existing session authorization remains valid. Use a separate debug build for UI QA, not the user's installed app.
 
-| What | Where |
+## Sources of truth
+
+Paths below are relative to the project root.
+
+| Purpose | Path |
 |---|---|
-| Per-character config | `assets/character-gaze-<name>/character.json` |
-| Generator (image model) | `scripts/generate-character-gaze.py <art dir> [parts…] [--force]` |
-| Build (clean, align, detect, inpaint, export) | `scripts/build-character-gaze.py <art dir> --app Resources/CharacterGaze` |
-| Web test page (all characters) | `assets/character-preview.html?char=<id>` |
-| App player | `Sources/Grid/CharacterCompanion.swift` (grid overlay centre) |
-| Menu | `MenuBarController.makeCharacterMenu()` → `Settings.companionCharacter` |
-| Debug window | `OH_MY_GRID_COMPANION_PREVIEW=1 [OH_MY_GRID_COMPANION_TOUR=1] [OH_MY_GRID_COMPANION_CHARACTER=<id>]` |
+| Required head-angle chart | `assets/pose-guide/sheet.png` and `head-<direction>.png` |
+| Approved character sets | `assets/character-redraw-v2/*-final.png` |
+| Recorded generation/correction prompts | `assets/character-redraw-v2/*prompts.json` |
+| Character identity and config | `assets/character-gaze-<folder>/reference.png`, `character.json` |
+| Authoritative eyed pose drawings | `assets/character-gaze-<folder>/eyes-ref/head-<direction>.png` |
+| Atlas slicing | `scripts/import-character-atlas.py ATLAS ORIGINAL_ART STAGING_ART` |
+| Build and app export | `scripts/build-character-gaze.py ART [--app Resources/CharacterGaze]` |
+| Artwork validation | `scripts/verify-character-art.py [--art-dir ART]` |
+| Runtime validation | `scripts/verify-character-gaze.cjs [output-directory]` |
+| Players | `assets/character-preview.html`, `Sources/Grid/CharacterCompanion.swift` |
+| Character menu/order | `MenuBarController.makeCharacterMenu()`, `Resources/CharacterGaze/Characters.json` |
 
-Existing characters (menu order = `Resources/CharacterGaze/Characters.json`): `hoodie` (`assets/character-gaze-v1`, default), `sweater` (`-girl`), `rei`, `cindy`, `jini`, `toynbee` (`assets/character-gaze-<id>`). Four full-body reference images at once took one parallel generation run (~18 calls each) plus a couple of single-part retries.
+Folders: `hoodie` → `character-gaze-v1`, `sweater` → `character-gaze-girl`; `rei`, `cindy`, `jini`, `toynbee` → `character-gaze-<id>`. Hoodie is a retained legacy asset, not a template for generating new artwork.
 
-## Add a character
+## Required geometry
 
-1. `mkdir assets/character-gaze-<name>`; copy the user's image to `reference.png`.
-2. Write `character.json`:
-   ```json
-   {
-     "id": "<short id>",
-     "name": {"en": "…", "ko": "…"},
-     "reference": "reference.png",
-     "description": "The character from the attached reference: … hair …, skin …, ears/accessories …, outfit colour. Keep the exact same clay material, colors, proportions and soft studio lighting from the reference.",
-     "face": "two tall black glossy clay ovals for eyes (no whites), <mouth / blush / other face marks exactly as in the reference>. No nose, no eyebrows.",
-     "layout": {"headSize": 0.66, "headTop": 0.17}
-   }
-   ```
-   - The eye sprite is cut from the model-drawn front face (`eyes-ref/head-center.png`), not from the reference: full-body references fool the detector (hands, clothing prints), and some references have closed/smiling eyes. `"eyeSource": "reference"` uses the reference instead; with a multi-face character sheet also give `"eyeBoxes": {"left": [x0,y0,x1,y1], "right": […]}` (only `hoodie` does).
-   - Describe the face the character **should have with open eyes**, even if the reference shows `^^` closed eyes; say "OPEN … (never winking, never closed)" if the model tends to wink.
-   - Mouth, blush, whiskers, glasses, earrings stay baked into each head drawing and turn with the head. Only the eyes (with their eyelash flicks) are separate.
-3. Put `OPENAI_API_KEY` / `OPENAI_IMAGE_MODEL` in `.env` (git-ignored). Run
-   `python3 scripts/generate-character-gaze.py assets/character-gaze-<name>` — stages: front blank head → 8 directions from it → `eyes-ref/` (same heads with the face drawn in). About 18 calls.
-4. **Look at every image** (contact sheet) before building. Regenerate a single part with `… <part> --force`; move rejects to `rejected/`. Known failures:
-   - eyes-ref that redraws the whole reference figure instead of the head (prompt now forbids it; retry);
-   - a neck column under the chin on up-tilted heads (retry — the head must end at the jaw);
-   - diagonals that barely tilt up/down (the direction prompts demand both rotations; retry);
-   - checkerboard painted into the background (requests use `background=transparent`);
-   - a winking or closed eye in one eyes-ref pose (build stops with "눈 두 개를 찾지 못했다") — regenerate that pose.
-5. `python3 scripts/build-character-gaze.py assets/character-gaze-<name> --app Resources/CharacterGaze`. It prints per-pose yaw/pitch and eye spacing; big jumps between poses mean a bad drawing.
-6. Add the id → folder to `CHARACTERS` in `assets/character-preview.html`, open it, and verify with real input (below). `Characters.json` (menu order) is updated by the export; the app needs no code change for a new character. Then `xcodegen generate`, `./scripts/test.sh`, build.
+Generate a floating **head only**: hair, face, ears and existing accessories. The head ends at the chin. No neck, body, shoulders, clothes or props, even when looking up. Preserve the character's material, colors, hairstyle, accessories and expression.
 
-## How the assets are made (and why)
+All directions are screen-relative. A square transparent atlas has nine cells:
 
-- **Heads come from the eyed references.** Eye positions are measured on `eyes-ref/head-*.png`, and the eyes are then erased from that same image (alpha-weighted diffusion inpaint, 8px margin, hair protected). Using the separately generated blank head instead misplaces eyes, because the model redraws the bangs slightly differently each time — eyes end up under the hair.
-- **Eye geometry per pose is the model's drawing**: position, size and tilt of each eye, so the far eye is narrower and the eye line tilts on diagonals (anime 3/4-view rules). A sphere model is used **only** to keep the eye spacing consistent between poses; recomputing positions from the sphere made eyes float into the bangs.
-- **Eye detection** (`find_eye_blobs`): dark blobs inside the face hull (largest skin region plus skin pieces within a glasses-frame gap of it, holes filled), mostly ringed by skin, tall once lashes are ignored. This excludes hair clips (white is not skin), glasses frames, whiskers and mouths. With `"eyelashes": true` (rei, jini) small dark strokes just above an eye are merged as lashes and move/erase with it — leave it off for characters whose bangs sit right above the eyes (it grabbed hoodie's bang tips). When detection changes, render boxes on all 9 poses of **every** character before building — a fix for one character broke others twice.
-- **Eye sprite** is cut from the front face (skin-colour alpha unmix, keeps the clay rim shadow) and rotated upright; per-pose tilt is applied at runtime.
-- **Inpainting** never blends dark features (hair, glasses frames, whiskers) into the filled skin.
-- **Face mask** (skin region) clips the eyes, so they slide behind bangs when looking down.
-- Each pose's `node` = measured eye-centre displacement from the front pose; poses are chosen by *direction* of this space, not by name (generated diagonals often don't match their labels).
+| up-left | up | up-right |
+|---|---|---|
+| left | center | right |
+| down-left | down | down-right |
 
-## Motion model (web page and Swift share the numbers)
+Use real yaw and pitch of the same head, not a sideways roll or a rotated 2D cutout. Start around 30° yaw and 22° pitch and judge the drawn result against the chart. Front is upright with a level eye line. Up raises the chin and shows less crown; down tucks the chin and shows more crown. Vertical poses do not drift sideways.
 
-- Eyes **dart then hold** (half-life 12 ms, move only when the target leaves the held spot by 35% of the eye range). Continuous sliding looked like "floating eyes".
-- Eye offset on the face always points **toward the cursor**. No VOR-style counter-motion: with button eyes it reads as "face right, eyes left". The far (narrow) eye is not pushed outward past the face edge.
-- Head: pose by cursor **angle** (with hysteresis) and distance dead-zone; eyes go first, the head **swaps with no crossfade** ~80 ms later while a blink starts (Peanuts Movie technique). Crossfades showed two overlapping faces.
-- A pending swap keeps its time when the wanted pose changes again — restarting the timer let the head lag far behind a moving cursor.
-- Blink 0.10 / 0.05 / 0.15 s, random 1.2–6.5 s, also on big gaze jumps (min gap 0.7 s). Idle micro-glances when the cursor rests. Reduce Motion: no springs, no blinks.
+The diagonal eye line is mandatory:
 
-## Verify with real input, not stills
+| Pose | Eye-height relationship |
+|---|---|
+| up-left | near eye on image right is higher than far eye on image left |
+| up-right | near eye on image left is higher than far eye on image right |
+| down-left | near eye on image right is lower than far eye on image left |
+| down-right | near eye on image left is lower than far eye on image right |
 
-Static `?look=x,y` shots missed every real problem. Drive the page with actual mouse events and read the frames:
-puppeteer-core in `/tmp` against system Chrome, move the mouse in a circle around the head, a horizontal and a vertical sweep, screenshot every ~90 ms, build contact sheets, and inspect them. Check: head direction matches the cursor side, both eyes stay on the face, spacing does not jump between poses, no ghost frames on swaps. For the app, run the debug window with `OH_MY_GRID_COMPANION_TOUR=1` and capture only that window (`screencapture -l <windowID>`); never touch the user's installed app.
+The far eye is narrower, spacing foreshortens naturally, and both eyes remain on visible skin below the bangs. Glasses, cheeks, mouth and lashes belong to the same rotated face plane. Every source pose has **open eyes**. Pupils must be separated from glasses frames and hair by visible skin; fused dark shapes are defective source art.
+
+## Generate and approve the artwork
+
+1. Read the installed `imagegen` skill and inspect every local reference before generation. Use the built-in image-generation tool by default. Do not silently switch to the repository's legacy API generator. CLI/API fallback requires the user's explicit choice and must still follow this atlas/geometry method.
+2. Supply the identity reference and the required chart with distinct roles. The identity image's leaning pose is not the pose guide. Use [references/atlas-prompt.md](references/atlas-prompt.md) as the reusable prompt; existing successful prompts and individual fixes are in `assets/character-redraw-v2/`.
+3. Generate one consistent 3×3 atlas per character, genuine alpha, clear gutters, complete heads, no labels or checkerboard. Save the generated source in the workspace and record the prompt. Back up the current source/runtime/app assets before replacing them.
+4. Inspect all nine cells. In particular, a raised chin with the wrong diagonal eye slope is still a failure. Regenerate failing cells individually against the corresponding accepted pose, preserving identity. Keep successful cells. For glasses, repair touching pupil/frame pixels in the drawing rather than overriding the detector to include the frame.
+5. Slice into a staging directory with `import-character-atlas.py`. Copy any separately approved pose into the staging `eyes-ref/head-<direction>.png` **after** slicing. Record the overrides in `sourcePoseOverrides`; a raw atlas with superseded cells is not the final approved sheet.
+6. Build the staged artwork and run `verify-character-art.py --art-dir STAGING_ART`. Inspect the detected eye boxes and reconstructed poses as well as the numbers. Stage the approved sources into the actual character directory only after this passes.
+
+Configuration for all new/redrawn assets:
+
+```json
+{
+  "id": "character-id",
+  "name": {"en": "Character name", "ko": "캐릭터 이름"},
+  "reference": "reference.png",
+  "description": "Character identity, hair, material, colors and accessories",
+  "face": "OPEN black oval button eyes and this character's existing facial marks",
+  "layout": {"headSize": 0.66, "headTop": 0.17},
+  "mirrorLeft": false,
+  "preserveEyeSpacing": true,
+  "poseGuide": true
+}
+```
+
+Enable `eyelashes` only when the artwork has them. Record `sourceAtlas` and any `sourcePoseOverrides` with portable relative paths. The assembled `*-final.png` must include the approved overrides, not rejected cells.
+
+## Build eyes from the same drawing
+
+- Measure each pose's eye centers, size, tilt **and spacing** from its approved eyed drawing. Preserve all four; do not force chart gap multipliers or recompute geometry on a sphere. `preserveEyeSpacing` defaults to true. Only an explicitly marked legacy asset may retain old spacing behavior.
+- Derive the blank runtime head by erasing eyes from that **same** drawing, not an independently generated blank head. This keeps bangs, glasses and eye anchors aligned.
+- Cut the reusable eye sprites from the approved front pose. Measure the eye body, excluding lash flicks, when finding its axes, size and anchor. Include lashes only in sprite alpha and eye erasure. Keep the body center at the sprite center.
+- Protect hair, glasses, mouth, blush and whiskers during inpainting. Clip eyes to the face mask. Compute per-pose travel so both eyes stay on skin and do not cross other face marks; cap extra travel toward an already-turned direction at 0.006 of the head canvas.
+- If eye detection changes, inspect detection overlays for every pose of every character. Never accept an eye-sized value merely because a script ran successfully.
+- `node` is measured eye-center displacement for subtle head translation only. Choose head poses using the 3×3 directional angles, not a direction inferred from an asymmetric drawing's centroid.
+
+## Runtime eye motion
+
+Swift and the web preview use the same model and constants:
+
+- Eyes dart then hold: half-life 12 ms; threshold 35% of range, small refresh after 0.45 s. Direction reversals update promptly. Eyes always aim toward the cursor, without counter-rotation.
+- Move both eyes by the **same offset**, scaled by the narrower eye's perspective. Constrain the whole vector to the travel ellipse so both spacing and direction are preserved. Range: x 0.018, up 0.012, down 0.014 of the head canvas. Do not independently clamp x/y or move the two eyes by different multipliers.
+- Eyes lead. Head swaps without crossfade, at least 80 ms later and only when eyes are closed. A pending swap keeps its deadline if its target changes. Transition blinks are not blocked by the natural-blink cooldown.
+- Blink close/hold/open: 0.04 / 0.06 / 0.08 s. Hold exceeds the 50 ms maximum simulation step. Natural interval 1.2–6.5 s, large-gaze-jump cooldown 0.7 s.
+- Idle amplitude 0.0015, bounded so it cannot reverse cursor direction. Head translation 0.08, damping 0.85. Reduce Motion removes springs, blinking and idle drift and applies targets immediately.
+
+## Integrate and verify
+
+For an authorized integration, export with `--app Resources/CharacterGaze`. Existing character IDs keep their menu order and settings. For a new character, add the ID/folder mapping to the web preview and verify the manifest and localized menu name. Include all nine heads/masks, both eye sprites and pose metadata in the app bundle.
+
+Run the artwork checker, `./scripts/test.sh`, and real pointer input at 2× resolution:
+
+```sh
+NODE_PATH=<directory-containing-puppeteer-core> node scripts/verify-character-gaze.cjs /tmp/character-qa
+```
+
+Cover nine directions, circles, horizontal/vertical sweeps, reversals, slow frames and Reduce Motion. Inspect captured moving frames for missing eyes, clipping, spacing jumps, bad pose geometry and ghost images. Static `?look=` shots and checking the pose name alone are insufficient.
+
+For native QA use a separate debug build with `OH_MY_GRID_COMPANION_PREVIEW=1`, optional `OH_MY_GRID_COMPANION_TOUR=1`, and `OH_MY_GRID_COMPANION_CHARACTER=<id>`. Capture only the preview window. If native capture fails, report that limit; do not claim the browser capture verifies the native renderer.
+
+Deploy only within the user's authorized scope. The release workflow runs artwork and bundle checks before signing, notarization, release upload and Sparkle publication. Keep private source/art prompts in the private source repository; publish only the release artifacts and release notes.

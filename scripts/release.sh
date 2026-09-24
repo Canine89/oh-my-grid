@@ -86,6 +86,8 @@ xcodegen generate >/dev/null
 
 echo "▸ 회귀 테스트"
 ./scripts/test.sh
+echo "▸ 캐릭터 원본 각도 검증"
+python3 scripts/verify-character-art.py
 
 echo "▸ Release 빌드"
 rm -rf "$DD" "$DIST"

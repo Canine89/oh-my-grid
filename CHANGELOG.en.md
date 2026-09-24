@@ -3,6 +3,12 @@
 English release notes shown in the update dialog. The Korean history is in `CHANGELOG.md`.
 Each release needs a `## <version>` section in both files.
 
+## 1.14.1
+
+- Redrawn all nine head directions for Sweater Girl, Rei, Cindy, Jini and Toynbee, with eye placement that follows the head as it looks up, down and sideways.
+- Fixed Cindy’s eyes touching the glasses frames.
+- Reduced eye sliding and changing eye spacing. Head turns now happen during a brief blink and respect Reduce Motion.
+
 ## 1.14.0
 
 - **Four new characters.** Rei, Cindy, Jini and Toynbee are now in the Character menu in the menu bar.

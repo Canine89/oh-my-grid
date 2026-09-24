@@ -2,6 +2,7 @@
 """Read-only checks for a Developer ID app with Sparkle updates."""
 import argparse
 import base64
+import json
 import pathlib
 import plistlib
 import subprocess
@@ -39,4 +40,20 @@ require(b'github.com/Canine89/oh-my-grid/' not in binary.read_bytes(), 'Link int
 links = subprocess.check_output(['otool', '-L', str(binary)], text=True)
 require('Sparkle.framework' in links, 'Sparkle updater not linked')
 require((contents / 'Frameworks' / 'Sparkle.framework').is_dir(), 'Sparkle framework not embedded')
+character_source = pathlib.Path(__file__).resolve().parents[1] / 'Resources' / 'CharacterGaze'
+manifest = character_source / 'Characters.json'
+require((resources / manifest.name).is_file(), 'Character menu manifest missing')
+require((resources / manifest.name).read_bytes() == manifest.read_bytes(), 'Stale character menu manifest')
+order = json.loads(manifest.read_text())['order']
+directions = {'center', 'left', 'right', 'up', 'down', 'up-left', 'up-right', 'down-left', 'down-right'}
+for character in order:
+    rig_name = f'Character-{character}.json'
+    rig = json.loads((character_source / rig_name).read_text())
+    require(set(rig['poses']) == directions, f'{character}: incomplete head poses')
+    parts = ['Eye-left', 'Eye-right'] + [f'{kind}-{pose}' for kind in ('Head', 'Face') for pose in directions]
+    for name in [rig_name] + [f'Character-{character}-{part}.png' for part in parts]:
+        bundled = resources / name
+        require(bundled.is_file(), f'Missing character resource: {name}')
+        require(bundled.read_bytes() == (character_source / name).read_bytes(), f'Stale character resource: {name}')
+print(f'PASS: {len(order)} complete character rigs match the approved app resources')
 print('PASS: Developer ID / Sparkle release bundle checks')

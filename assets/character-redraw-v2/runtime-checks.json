@@ -1,0 +1,32 @@
+{
+  "rei": {
+    "frames": 612,
+    "closedEyeSwaps": 22,
+    "maximumEyeOpenAtSwap": 0.09999999999999998
+  },
+  "cindy": {
+    "frames": 650,
+    "closedEyeSwaps": 24,
+    "maximumEyeOpenAtSwap": 0.09999999999999998
+  },
+  "toynbee": {
+    "frames": 634,
+    "closedEyeSwaps": 24,
+    "maximumEyeOpenAtSwap": 0.09999999999999998
+  },
+  "hoodie": {
+    "frames": 596,
+    "closedEyeSwaps": 22,
+    "maximumEyeOpenAtSwap": 0.09999999999999998
+  },
+  "jini": {
+    "frames": 598,
+    "closedEyeSwaps": 22,
+    "maximumEyeOpenAtSwap": 0.09999999999999998
+  },
+  "sweater": {
+    "frames": 648,
+    "closedEyeSwaps": 24,
+    "maximumEyeOpenAtSwap": 0.09999999999999998
+  }
+}

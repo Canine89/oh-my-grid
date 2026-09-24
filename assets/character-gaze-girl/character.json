@@ -11,5 +11,12 @@
   "layout": {
     "headSize": 0.66,
     "headTop": 0.17
+  },
+  "mirrorLeft": false,
+  "preserveEyeSpacing": true,
+  "poseGuide": true,
+  "sourceAtlas": "../character-redraw-v2/sweater-atlas.png",
+  "sourcePoseOverrides": {
+    "up-right": "../character-redraw-v2/sweater-up-right.png"
   }
 }
