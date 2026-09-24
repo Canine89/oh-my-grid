@@ -3,6 +3,11 @@
 English release notes shown in the update dialog. The Korean history is in `CHANGELOG.md`.
 Each release needs a `## <version>` section in both files.
 
+## 1.13.0
+
+- **Choose your character.** Pick Hoodie Kid or the new Sweater Girl from the Character menu in the menu bar; it appears the next time you open the grid.
+- The grid-mode character now shows just its face, without the upper body.
+
 ## 1.12.0
 
 - **The grid-mode cat is replaced by a new character.** When the grid opens, a clay character in the middle of the screen watches the pointer. Its eyes dart first and its head follows, blinking as it turns. When the pointer rests, it glances around a little. With Reduce Motion on, it looks without bouncing or blinking.
