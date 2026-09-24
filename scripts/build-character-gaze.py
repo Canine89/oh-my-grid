@@ -2,6 +2,8 @@
 """생성된 캐릭터 파츠를 런타임용으로 정리한다.
 
 사용: scripts/build-character-gaze.py <아트 디렉터리> [--app <앱 리소스 디렉터리>]
+  캐릭터 설정은 <아트 디렉터리>/character.json (방법은 .agents/skills/clay-gaze-character/SKILL.md).
+  --app 을 주면 앱 번들용 리소스(Character-<id>-*.png, Character-<id>.json, Characters.json)도 쓴다.
 - 배경 잔여물 제거: 알파 마스크의 가장 큰 연결 영역만 남긴다.
 - 머리 정렬: 정면 머리와 같은 높이·같은 중심으로 맞춘다(방향마다 생성 크기가 달라서).
 - 얼굴 측정: 앞머리 아래 크림색 피부 영역에서 눈 기준점을 잡아 poses.json 에 기록한다.
@@ -49,9 +51,6 @@ def dilate(mask: np.ndarray, radius: int) -> np.ndarray:
 
 
 HEAD_HEIGHT = 0.80  # 캔버스 대비 머리 높이
-# 눈은 머리와 따로 움직이도록 캐릭터 시트 정면에서 떼어낸 클레이 눈 스프라이트를 쓴다.
-SHEET = Path(__file__).resolve().parent.parent / "assets/app-icon-character/reference-character.png"
-SHEET_EYES = {"left": (212, 227, 234, 274), "right": (308, 227, 331, 274)}  # 시트 정면 눈 대략 위치
 DIRS = {
     "center": (0, 0), "left": (-1, 0), "right": (1, 0), "up": (0, -1), "down": (0, 1),
     "up-left": (-1, -1), "up-right": (1, -1), "down-left": (-1, 1), "down-right": (1, 1),
@@ -108,6 +107,13 @@ def extract_eye(sheet: Image.Image, box, pad=10) -> Image.Image:
                   (crop - (1 - alpha[..., None]) * skin) / np.maximum(alpha[..., None], 0.02), 0)
     rgba = np.dstack([np.clip(fg, 0, 255), alpha * 255]).astype(np.uint8)
     out = Image.fromarray(rgba)
+    # 비스듬한 레퍼런스에서 뗀 눈은 기울어 있다 → 세로로 세운다(포즈별 기울기는 런타임이 따로 준다)
+    ys, xs = np.nonzero(core)
+    vals, vecs = np.linalg.eigh(np.cov(np.vstack([xs - xs.mean(), ys - ys.mean()])))
+    major = vecs[:, 1] if vecs[1, 1] >= 0 else -vecs[:, 1]
+    tilt = float(np.degrees(np.arctan2(-major[0], major[1])))
+    if abs(tilt) > 2:
+        out = out.rotate(tilt, resample=Image.BICUBIC, expand=True)
     return out.crop(out.getbbox())
 
 
@@ -132,7 +138,9 @@ def find_eye_blobs(ref: Image.Image) -> list:
             break
         remaining &= ~c
         ring = dilate(c, 3) & ~c
-        if skin[ring].mean() > 0.6:
+        ys, xs = np.nonzero(c)
+        tall = (ys.max() - ys.min() + 1) >= 1.2 * (xs.max() - xs.min() + 1)  # 가로로 긴 입은 제외
+        if skin[ring].mean() > 0.6 and tall:
             comps.append(c)
         if len(comps) == 2:
             break
@@ -274,8 +282,19 @@ def main():
     art = Path(sys.argv[1]).resolve()
     out = art / "runtime"
     out.mkdir(exist_ok=True)
-    sheet = Image.open(SHEET)
-    eyes = {side: extract_eye(sheet, box) for side, box in SHEET_EYES.items()}
+    config = json.loads((art / "character.json").read_text())
+    # 눈은 머리와 따로 움직이도록 레퍼런스에서 떼어낸 클레이 눈 스프라이트를 쓴다.
+    # 레퍼런스에 얼굴이 여럿이면(캐릭터 시트) eyeBoxes 로 정면 눈 위치를 지정하고, 아니면 자동으로 찾는다.
+    sheet = Image.open((art / config["reference"]).resolve()).convert("RGBA")
+    boxes = config.get("eyeBoxes")
+    if not boxes:
+        found = sorted(find_eye_blobs(sheet), key=lambda c: np.nonzero(c)[1].mean())
+        boxes = {}
+        for side, c in zip(("left", "right"), found):
+            ys, xs = np.nonzero(c)
+            boxes[side] = [int(xs.min()), int(ys.min()), int(xs.max()) + 1, int(ys.max()) + 1]
+        print("레퍼런스 눈 위치:", boxes)
+    eyes = {side: extract_eye(sheet, tuple(box)) for side, box in boxes.items()}
     for side, eye in eyes.items():
         eye.save(out / f"eye-{side}.png")
     core = {k: np.mean([sprite_core_ratio(e)[k] for e in eyes.values()]) for k in ("w", "h")}
@@ -295,10 +314,6 @@ def main():
         mask = Image.fromarray(dilate(face, 2).astype(np.uint8) * 255).filter(ImageFilter.GaussianBlur(1))
         Image.merge("RGBA", [mask, mask, mask, mask]).save(out / f"face-{name}.png")
         poses[name] = {"dir": [dx, dy], "eyes": detect_eyes(comps, core)}
-    body = clean(Image.open(art / "body.png"))
-    body = body.crop(body.getbbox())
-    body.thumbnail((SIZE, SIZE), Image.LANCZOS)
-    body.save(out / "body.png")
     # 포즈의 실제 방향: 이름표(dir)가 아니라 그림에서 잰 눈 한가운데의 위치를 쓴다.
     mid = lambda e: ((e["left"]["pos"][0] + e["right"]["pos"][0]) / 2, (e["left"]["pos"][1] + e["right"]["pos"][1]) / 2)
     cx, cy = mid(poses["center"]["eyes"])
@@ -320,7 +335,7 @@ def main():
         e["left"]["pos"] = [round(float(v), 4) for v in mid - half]
         e["right"]["pos"] = [round(float(v), 4) for v in mid + half]
         e["gapScale"] = round(float(gap_mod / gap_det), 3)
-    rig = {"poses": poses, "sphere": {k: (round(v, 5) if isinstance(v, float) else v) for k, v in sphere.items()}}
+    rig = {"id": config["id"], "name": config["name"], "layout": config["layout"], "poses": poses, "sphere": {k: (round(v, 5) if isinstance(v, float) else v) for k, v in sphere.items()}}
     text = json.dumps(rig, indent=2, ensure_ascii=False)
     (out / "poses.json").write_text(text + "\n")
     # file:// 로 연 미리보기에서도 읽히도록 스크립트 형태로도 둔다
@@ -333,21 +348,32 @@ def main():
               f"간격 {gap:.3f} (검출 대비 ×{e['gapScale']})")
 
 
-def export_app(runtime: Path, dest: Path, size: int = 256):
-    """앱 번들용: 번들에서 이름으로 찾으므로 Character 접두사를 붙이고, 작게 표시하니 256px 로 줄인다."""
+def export_app(art: Path, dest: Path, size: int = 256):
+    """앱 번들용. 번들에서 이름으로 찾으므로 Character-<id>- 접두사를 붙이고, 작게 표시하니 256px 로 줄인다.
+    Characters.json 에 캐릭터 순서(메뉴 순서)를 모아 둔다."""
+    runtime = art / "runtime"
+    config = json.loads((art / "character.json").read_text())
+    cid = config["id"]
     dest.mkdir(parents=True, exist_ok=True)
+    for old in dest.glob(f"Character-{cid}-*"):
+        old.unlink()
     rig = json.loads((runtime / "poses.json").read_text())
     for name in rig["poses"]:
-        for kind, prefix in (("head", "CharacterHead"), ("face", "CharacterFace")):
-            Image.open(runtime / f"{kind}-{name}.png").resize((size, size), Image.LANCZOS).save(dest / f"{prefix}-{name}.png")
+        for kind, label in (("head", "Head"), ("face", "Face")):
+            Image.open(runtime / f"{kind}-{name}.png").resize((size, size), Image.LANCZOS) \
+                .save(dest / f"Character-{cid}-{label}-{name}.png")
     for side in ("left", "right"):
-        Image.open(runtime / f"eye-{side}.png").save(dest / f"CharacterEye-{side}.png")
-    body = Image.open(runtime / "body.png")
-    body.resize((size, round(body.height * size / body.width)), Image.LANCZOS).save(dest / "CharacterBody.png")
-    slim = {"poses": {n: {"node": p["node"], "eyes": {s: p["eyes"][s] for s in ("left", "right")}}
+        Image.open(runtime / f"eye-{side}.png").save(dest / f"Character-{cid}-Eye-{side}.png")
+    slim = {"id": cid, "name": config["name"], "layout": config["layout"],
+            "poses": {n: {"node": p["node"], "eyes": {s: p["eyes"][s] for s in ("left", "right")}}
                       for n, p in rig["poses"].items()}}
-    (dest / "CharacterPoses.json").write_text(json.dumps(slim, ensure_ascii=False, indent=1) + "\n")
-    print("앱 리소스:", dest)
+    (dest / f"Character-{cid}.json").write_text(json.dumps(slim, ensure_ascii=False, indent=1) + "\n")
+    manifest = dest / "Characters.json"
+    order = json.loads(manifest.read_text())["order"] if manifest.exists() else []
+    if cid not in order:
+        order.append(cid)
+    manifest.write_text(json.dumps({"order": order}, indent=1) + "\n")
+    print("앱 리소스:", dest, cid)
 
 
 if __name__ == "__main__":
@@ -356,6 +382,6 @@ if __name__ == "__main__":
         app_dest = Path(sys.argv[i + 1]).resolve()
         del sys.argv[i:i + 2]
         main()
-        export_app(Path(sys.argv[1]).resolve() / "runtime", app_dest)
+        export_app(Path(sys.argv[1]).resolve(), app_dest)
     else:
         main()

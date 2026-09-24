@@ -10,6 +10,7 @@ final class MenuBarController: NSObject, NSMenuDelegate {
     private var updateItem: NSMenuItem?
     private var resizeItem: NSMenuItem?
     private var snapItem: NSMenuItem?
+    private var characterItem: NSMenuItem?
 
     override init() {
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
@@ -57,6 +58,12 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         menu.addItem(hotkeyHint)
         hotkeyHintItem = hotkeyHint
 
+        // 그리드 중앙 캐릭터 고르기. 체크 표시는 열 때마다 갱신한다(설정 창·다른 경로에서 바뀔 수 있음).
+        let characterItem = NSMenuItem(title: String(localized: "Character"), action: nil, keyEquivalent: "")
+        characterItem.submenu = makeCharacterMenu()
+        menu.addItem(characterItem)
+        self.characterItem = characterItem
+
         addItem(to: menu, title: String(localized: "Settings…"), action: #selector(openPreferences), key: ",")
         addItem(to: menu, title: String(localized: "Getting Started…"), action: #selector(openOnboarding))
 
@@ -79,6 +86,29 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         menu.addItem(.separator())
         addItem(to: menu, title: String(localized: "Quit \(Brand.name)"), action: #selector(quit), key: "q")
         statusItem.menu = menu
+    }
+
+    /// 캐릭터 목록. 이름은 표시 언어를 따르고, 지금 고른 캐릭터에 체크.
+    private func makeCharacterMenu() -> NSMenu {
+        let m = NSMenu()
+        CharacterCompanion.loadIfNeeded()
+        let current = Settings.shared.companionCharacter
+        for id in CharacterCompanion.characterIDs {
+            guard let rig = CharacterCompanion.rigs[id] else { continue }
+            let it = NSMenuItem(title: rig.name(for: Settings.shared.language), action: #selector(selectCharacter(_:)),
+                                keyEquivalent: "")
+            it.target = self
+            it.representedObject = id
+            it.state = id == current ? .on : .off
+            m.addItem(it)
+        }
+        return m
+    }
+
+    @objc private func selectCharacter(_ sender: NSMenuItem) {
+        guard let id = sender.representedObject as? String else { return }
+        Settings.shared.companionCharacter = id
+        characterItem?.submenu = makeCharacterMenu()
     }
 
     /// 키보드 스냅 동작 목록. 단축키는 표시용(실제 처리는 이벤트 탭).
@@ -137,6 +167,7 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         enabledItem?.state = Settings.shared.enabled ? .on : .off
         resizeItem?.submenu = makeResizeMenu()
         snapItem?.submenu = makeSnapMenu()
+        characterItem?.submenu = makeCharacterMenu()
         let granted = AccessibilityPermission.isGranted
         permissionItem?.isHidden = granted
         // 권한 watcher 타임아웃 이후 뒤늦게 허용된 경우: 메뉴만 열어도 탭을 복구한다(이미 있으면 no-op).

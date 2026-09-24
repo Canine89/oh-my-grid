@@ -1,0 +1,15 @@
+{
+  "id": "sweater",
+  "name": {
+    "en": "Sweater Girl",
+    "ko": "스웨터 소녀"
+  },
+  "reference": "reference.png",
+  "description": "The character from the attached reference: a small soft matte clay/felt figure of a girl with shoulder-length warm brown bob hair and soft side-swept bangs, a cream-colored face, small round cream ears with tiny gold hoop earrings, and a fuzzy pink oversized sweater. Keep the exact same clay material, colors, proportions and soft studio lighting from the reference.",
+  "face": "two tall black glossy clay ovals for eyes (no whites), a small thin black smiling mouth curve, and two soft round pink blush cheeks, exactly like the reference face. No nose, no eyebrows.",
+  "body": "Show ONLY the upper body as a bust figure, front view: the fuzzy pink oversized sweater shoulders with its round collar neck opening and both cream hands resting side by side in front on an invisible table edge, like a figure leaning on a desk.",
+  "layout": {
+    "headSize": 0.66,
+    "headTop": 0.17
+  }
+}

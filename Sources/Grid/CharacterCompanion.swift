@@ -4,7 +4,8 @@ import QuartzCore
 /// 그리드 중앙의 클레이 캐릭터. 커서를 바라본다.
 ///
 /// 움직임은 점 눈 캐릭터를 실제 애니메이션에서 다루는 방식을 따른다
-/// (`assets/character-gaze-v1/preview.html` 과 같은 모델, 수치도 같다).
+/// (`assets/character-gaze-v1/preview.html` 과 같은 모델, 수치도 같다). 에셋 제작·코드 방식은
+/// `.agents/skills/clay-gaze-character/SKILL.md`. 캐릭터는 여럿이고 설정(`Settings.companionCharacter`)으로 고른다.
 /// - 눈은 계속 미끄러지지 않고 휙 옮겨간 뒤 멈춘다. 눈이 먼저, 머리가 뒤따른다.
 /// - 머리는 중간 프레임 없이 9방향 포즈를 바꿔 끼우고, 바꾸는 순간 깜빡여 교체를 가린다.
 /// - 포즈마다 눈 위치·크기·기울기는 그 그림에 그려진 눈을 쓴다(먼 쪽 눈은 좁고, 대각선에선 눈선이 기운다).
@@ -16,12 +17,9 @@ final class CharacterCompanion {
 
     // MARK: 배치(캔버스 비율)
 
-    /// 캔버스 한 변(pt). 머리는 이 중 56%.
+    /// 캔버스 한 변(pt). 머리·몸통 배치는 캐릭터마다 `Layout`(캔버스 비율)으로 정한다.
     static let canvasSize: CGFloat = 112
-    private static let headSize: CGFloat = 0.56, headTop: CGFloat = 0.136
-    private static let bodyWidth: CGFloat = 0.62, bodyBottom: CGFloat = 0.92
-    /// 커서 방향을 재는 기준점(눈 높이 근처).
-    private static let eyeLevel = CGPoint(x: 0.5, y: headTop + headSize * 0.62)
+    nonisolated static let defaultCharacter = "hoodie"
 
     // MARK: 움직임 튜닝
 
@@ -60,6 +58,30 @@ final class CharacterCompanion {
 
     // MARK: 리소스
 
+    /// 얼굴(머리)만 띄운다 — 상반신까지 그리면 오버레이 위에서 어색하다.
+    struct Layout {
+        var headSize: CGFloat = 0.66, headTop: CGFloat = 0.17
+        /// 커서 방향을 재는 기준점(눈 높이 근처).
+        var eyeLevel: CGPoint { CGPoint(x: 0.5, y: headTop + headSize * 0.62) }
+    }
+
+    /// 머리가 돌 수 있는 끝(가장 바깥 포즈 node).
+    struct Extent { var x: CGFloat = 1, up: CGFloat = 1, down: CGFloat = 1 }
+
+    /// 한 캐릭터의 포즈·이미지. 앱 시작 시 한 번 디코딩해 타입에 캐시한다.
+    struct Rig {
+        let id: String
+        let names: [String: String]      // 언어 코드 → 표시 이름
+        let layout: Layout
+        let poses: [String: Pose]
+        let images: [String: CGImage]
+        let extent: Extent
+        let sideAngles: [(name: String, angle: CGFloat)]
+
+        func name(for language: AppLanguage) -> String { names[language.rawValue] ?? names["en"] ?? id }
+        func image(_ part: String) -> CGImage? { images[part] }
+    }
+
     struct Eye {
         var position: CGPoint   // 머리 캔버스 비율, y 아래
         var size: CGSize
@@ -72,15 +94,14 @@ final class CharacterCompanion {
         let left: Eye, right: Eye
     }
 
-    private static var poses: [String: Pose] = [:]
-    private static var images: [String: CGImage] = [:]
-    private static var extent = (x: CGFloat(1), up: CGFloat(1), down: CGFloat(1))
-    private static var sideAngles: [(name: String, angle: CGFloat)] = []
+    private(set) static var rigs: [String: Rig] = [:]
+    /// 메뉴에 보일 순서(Characters.json).
+    private(set) static var characterIDs: [String] = []
+    private static var loaded = false
 
     // MARK: 레이어
 
     let layer = CALayer()
-    private let bodyLayer = CALayer()
     private let headGroup = CALayer()
     private let headLayer = CALayer()
     private let eyesLayer = CALayer()
@@ -91,6 +112,7 @@ final class CharacterCompanion {
 
     private struct Spring { var x = CGPoint.zero, v = CGPoint.zero }
 
+    private var rig: Rig?
     private var center: CGPoint = .zero
     private var pointer: CGPoint?            // 캔버스 비율, y 아래
     private var time: Double = 0
@@ -120,11 +142,10 @@ final class CharacterCompanion {
         layer.opacity = Self.restingOpacity
         let still: [String: CAAction] = ["contents": NSNull(), "position": NSNull(), "bounds": NSNull(),
                                          "hidden": NSNull(), "opacity": NSNull(), "transform": NSNull()]
-        for l in [layer, bodyLayer, headGroup, headLayer, eyesLayer, faceMask] + eyeLayers {
+        for l in [layer, headGroup, headLayer, eyesLayer, faceMask] + eyeLayers {
             l.actions = still
             l.contentsGravity = .resize
         }
-        layer.addSublayer(bodyLayer)
         layer.addSublayer(headGroup)
         headGroup.addSublayer(headLayer)
         headGroup.addSublayer(eyesLayer)
@@ -135,8 +156,12 @@ final class CharacterCompanion {
     // MARK: 수명주기
 
     /// 세션 시작. `center`는 뷰-로컬 좌표(그리드 사용 영역의 중앙)다.
-    func start(center: CGPoint, contentsScale: CGFloat) {
+    /// `character` 를 생략하면 설정에서 고른 캐릭터(없으면 기본 캐릭터).
+    func start(center: CGPoint, contentsScale: CGFloat, character: String? = nil) {
+        stop()
         Self.loadIfNeeded()  // 리소스가 없으면(테스트 등) 빈 레이어로 수명주기만 돈다
+        let id = character ?? Settings.shared.companionCharacter
+        rig = Self.rigs[id] ?? Self.rigs[Self.defaultCharacter] ?? Self.characterIDs.first.flatMap { Self.rigs[$0] }
         self.center = center
         reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         time = 0; lastTick = CACurrentMediaTime()
@@ -146,21 +171,16 @@ final class CharacterCompanion {
         idleOffset = .zero; idleNext = 0
         blinkStart = -1; blinkNext = 2.5; blinkLast = -10; eyeOpen = 1
 
-        let c = Self.canvasSize, s = c * Self.headSize
+        let c = Self.canvasSize, layout = rig?.layout ?? Layout(), s = c * layout.headSize
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        for l in [layer, bodyLayer, headLayer, eyesLayer, faceMask] + eyeLayers { l.contentsScale = contentsScale }
+        for l in [layer, headLayer, eyesLayer, faceMask] + eyeLayers { l.contentsScale = contentsScale }
         layer.bounds = CGRect(x: 0, y: 0, width: c, height: c)
         layer.position = center
-        if let body = Self.images["CharacterBody"] {
-            let w = c * Self.bodyWidth, h = w * CGFloat(body.height) / CGFloat(body.width)
-            bodyLayer.contents = body
-            bodyLayer.frame = CGRect(x: (c - w) / 2, y: c * (1 - Self.bodyBottom), width: w, height: h)
-        }
         headGroup.bounds = CGRect(x: 0, y: 0, width: s, height: s)
         for l in [headLayer, eyesLayer, faceMask] { l.frame = headGroup.bounds }
-        eyeLayers[0].contents = Self.images["CharacterEye-left"]
-        eyeLayers[1].contents = Self.images["CharacterEye-right"]
+        eyeLayers[0].contents = rig?.image("Eye-left")
+        eyeLayers[1].contents = rig?.image("Eye-right")
         layer.isHidden = false
         CATransaction.commit()
         render()
@@ -201,7 +221,8 @@ final class CharacterCompanion {
     // MARK: 모델
 
     /// 커서 → 눈 오프셋 목표와 머리 목표점(머리 캔버스 비율, y 아래).
-    static func targets(pointer: CGPoint?) -> (eye: CGPoint, head: CGPoint) {
+    static func targets(pointer: CGPoint?, eyeLevel: CGPoint = Layout().eyeLevel,
+                        extent: Extent = Extent()) -> (eye: CGPoint, head: CGPoint) {
         guard let p = pointer else { return (.zero, .zero) }
         let dx = p.x - eyeLevel.x, dy = p.y - eyeLevel.y, r = hypot(dx, dy)
         guard r > 1e-6 else { return (.zero, .zero) }
@@ -214,7 +235,8 @@ final class CharacterCompanion {
 
     /// 머리 목표점 → 포즈. 거리로 고르면 원점에 더 가까운 대각선 포즈가 뽑혀서
     /// 방향으로 고른다: 충분히 멀면 각도가 가장 가까운 포즈, 가까우면 정면. 둘 다 히스테리시스.
-    static func choosePose(for target: CGPoint, current: String) -> String {
+    static func choosePose(for target: CGPoint, current: String, extent: Extent = Extent(),
+                           sideAngles: [(name: String, angle: CGFloat)] = []) -> String {
         let q = CGPoint(x: target.x / extent.x, y: target.y / (target.y < 0 ? extent.up : extent.down))
         let magnitude = hypot(q.x, q.y), angle = atan2(q.y, q.x)
         let threshold = current == "center" ? headTurnAt + headTurnHysteresis : headTurnAt - headTurnHysteresis
@@ -238,7 +260,8 @@ final class CharacterCompanion {
     private func step(_ dt: Double) {
         time += dt
         let t = time
-        let target = Self.targets(pointer: pointer)
+        let extent = rig?.extent ?? Extent()
+        let target = Self.targets(pointer: pointer, eyeLevel: rig?.layout.eyeLevel ?? Layout().eyeLevel, extent: extent)
         var d = target.eye
 
         // 커서가 멈춰 있으면 아주 작게 시선을 옮긴다(살아 있는 느낌)
@@ -261,7 +284,8 @@ final class CharacterCompanion {
 
         // 머리: 원하는 포즈가 바뀌면 눈이 먼저 가고, 깜빡이기 시작해 거의 감긴 순간 교체한다.
         // 이미 기다리는 교체가 있으면 목표만 바꾸고 시각은 그대로 둔다(매번 다시 세면 교체가 계속 미뤄진다).
-        wantedPose = Self.choosePose(for: target.head, current: wantedPose)
+        wantedPose = Self.choosePose(for: target.head, current: wantedPose, extent: extent,
+                                     sideAngles: rig?.sideAngles ?? [])
         if wantedPose == shownPose {
             pendingPose = nil
         } else if wantedPose != pendingPose {
@@ -277,7 +301,7 @@ final class CharacterCompanion {
         }
 
         eyeOpen = advanceBlink()
-        let goal = Self.poses[shownPose]?.node ?? .zero
+        let goal = rig?.poses[shownPose]?.node ?? .zero
         if reduceMotion {
             gaze.x = eyeHold; head.x = goal
         } else {
@@ -329,8 +353,8 @@ final class CharacterCompanion {
     // MARK: 그리기
 
     private func render() {
-        guard let pose = Self.poses[shownPose], let front = Self.poses["center"] else { return }
-        let c = Self.canvasSize, s = c * Self.headSize
+        guard let rig, let pose = rig.poses[shownPose], let front = rig.poses["center"] else { return }
+        let c = Self.canvasSize, s = c * rig.layout.headSize
 
         // 얼굴 위 오프셋(커서 쪽)을 가동 범위 타원으로 제한
         var ox = gaze.x.x, oy = gaze.x.y
@@ -339,11 +363,11 @@ final class CharacterCompanion {
 
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        headLayer.contents = Self.images["CharacterHead-\(pose.name)"]
-        faceMask.contents = Self.images["CharacterFace-\(pose.name)"]
+        headLayer.contents = rig.image("Head-\(pose.name)")
+        faceMask.contents = rig.image("Face-\(pose.name)")
         // 머리 위치: 튕김 스프링만큼 시선 쪽으로 밀린다(y 아래 → 위로 뒤집는다)
         headGroup.position = CGPoint(x: c / 2 + head.x.x * Self.headShift * s,
-                                     y: c * (1 - Self.headTop) - s / 2 - head.x.y * Self.headShift * s)
+                                     y: c * (1 - rig.layout.headTop) - s / 2 - head.x.y * Self.headShift * s)
 
         for (i, (eye, base)) in [(pose.left, front.left), (pose.right, front.right)].enumerated() {
             // 얼굴 위에서 옮기는 양은 원근에 맞춰 줄인다: 좁아진(비스듬한) 먼 쪽 눈일수록 덜 움직인다.
@@ -367,13 +391,30 @@ final class CharacterCompanion {
 
     /// 앱 시작 시 한 번 디코딩한다(커서 이벤트 경로에서는 절대 디코딩하지 않는다).
     static func loadIfNeeded() {
-        guard poses.isEmpty else { return }
-        guard let url = Bundle.main.url(forResource: "CharacterPoses", withExtension: "json"),
+        guard !loaded else { return }
+        loaded = true
+        guard let url = Bundle.main.url(forResource: "Characters", withExtension: "json"),
+              let data = try? Data(contentsOf: url),
+              let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let order = root["order"] as? [String] else {
+            glog("캐릭터 목록 없음")
+            return
+        }
+        for id in order {
+            if let rig = loadRig(id) {
+                rigs[id] = rig
+                characterIDs.append(id)
+            }
+        }
+    }
+
+    private static func loadRig(_ id: String) -> Rig? {
+        guard let url = Bundle.main.url(forResource: "Character-\(id)", withExtension: "json"),
               let data = try? Data(contentsOf: url),
               let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let raw = root["poses"] as? [String: [String: Any]] else {
-            glog("캐릭터 포즈 없음")
-            return
+            glog("캐릭터 포즈 없음: \(id)")
+            return nil
         }
         func point(_ v: Any?) -> CGPoint {
             let a = v as? [Double] ?? [0, 0]
@@ -384,28 +425,37 @@ final class CharacterCompanion {
             return Eye(position: point(d["pos"]), size: CGSize(width: size.x, height: size.y),
                        rotation: CGFloat(d["rot"] as? Double ?? 0))
         }
+        var poses: [String: Pose] = [:]
         for (name, p) in raw {
             let eyes = p["eyes"] as? [String: Any] ?? [:]
             poses[name] = Pose(name: name, node: point(p["node"]), left: eye(eyes["left"]), right: eye(eyes["right"]))
         }
+        let l = root["layout"] as? [String: Double] ?? [:]
+        let defaults = Layout()
+        let layout = Layout(headSize: CGFloat(l["headSize"] ?? defaults.headSize),
+                            headTop: CGFloat(l["headTop"] ?? defaults.headTop))
         let nodes = poses.values.map(\.node)
-        extent = (x: nodes.map { abs($0.x) }.max() ?? 1, up: -(nodes.map(\.y).min() ?? -1), down: nodes.map(\.y).max() ?? 1)
-        sideAngles = poses.values.filter { $0.name != "center" }.map { pose in
+        let extent = Extent(x: nodes.map { abs($0.x) }.max() ?? 1, up: -(nodes.map(\.y).min() ?? -1),
+                            down: nodes.map(\.y).max() ?? 1)
+        let sideAngles = poses.values.filter { $0.name != "center" }.map { pose in
             let q = CGPoint(x: pose.node.x / extent.x, y: pose.node.y / (pose.node.y < 0 ? extent.up : extent.down))
-            return (pose.name, atan2(q.y, q.x))
+            return (name: pose.name, angle: atan2(q.y, q.x))
         }.sorted { $0.name < $1.name }
 
-        var names = ["CharacterBody", "CharacterEye-left", "CharacterEye-right"]
-        for name in poses.keys { names += ["CharacterHead-\(name)", "CharacterFace-\(name)"] }
-        for name in names {
-            guard let url = Bundle.main.url(forResource: name, withExtension: "png"),
+        var images: [String: CGImage] = [:]
+        var parts = ["Eye-left", "Eye-right"]
+        for name in poses.keys { parts += ["Head-\(name)", "Face-\(name)"] }
+        for part in parts {
+            guard let url = Bundle.main.url(forResource: "Character-\(id)-\(part)", withExtension: "png"),
                   let source = CGImageSourceCreateWithURL(url as CFURL, nil),
                   let image = CGImageSourceCreateImageAtIndex(source, 0, [kCGImageSourceShouldCacheImmediately: true] as CFDictionary)
             else {
-                glog("캐릭터 이미지 없음: \(name)")
+                glog("캐릭터 이미지 없음: \(id)-\(part)")
                 continue
             }
-            images[name] = image
+            images[part] = image
         }
+        return Rig(id: id, names: root["name"] as? [String: String] ?? [:], layout: layout, poses: poses,
+                   images: images, extent: extent, sideAngles: sideAngles)
     }
 }

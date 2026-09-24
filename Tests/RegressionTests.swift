@@ -186,11 +186,29 @@ struct RegressionTests {
         gridView.stopCompanion()
 
         // 캐릭터 시선: 눈은 항상 커서 쪽, 가까우면 머리는 정면.
-        let rightward = CharacterCompanion.targets(pointer: CGPoint(x: 3, y: 0.483))
+        let rightward = CharacterCompanion.targets(pointer: CGPoint(x: 3, y: CharacterCompanion.Layout().eyeLevel.y))
         expect(rightward.eye.x > 0 && abs(rightward.eye.y) < rightward.eye.x * 0.01, "눈높이 오른쪽 커서 → 눈은 오른쪽으로만")
         let upward = CharacterCompanion.targets(pointer: CGPoint(x: 0.5, y: -2))
         expect(upward.eye.y < 0 && upward.head.y < 0, "위쪽 커서 → 눈·머리 모두 위(y 아래 좌표에서 음수)")
         expect(CharacterCompanion.choosePose(for: .zero, current: "center") == "center", "커서가 얼굴 위면 정면")
+
+        // 캐릭터 고르기: 기본값과 저장, 번들 리소스 목록.
+        let characterDefaults = UserDefaults(suiteName: "oh-my-grid-character-test")!
+        characterDefaults.removePersistentDomain(forName: "oh-my-grid-character-test")
+        let characterSettings = Settings(defaults: characterDefaults)
+        expect(characterSettings.companionCharacter == CharacterCompanion.defaultCharacter, "기본 캐릭터")
+        characterSettings.companionCharacter = "sweater"
+        expect(characterSettings.companionCharacter == "sweater", "고른 캐릭터 저장")
+        let manifestData = try! Data(contentsOf: URL(fileURLWithPath: "Resources/CharacterGaze/Characters.json"))
+        let order = (try! JSONSerialization.jsonObject(with: manifestData) as! [String: Any])["order"] as! [String]
+        expect(order.first == CharacterCompanion.defaultCharacter && order.count >= 2, "캐릭터 목록 순서(기본 캐릭터가 처음)")
+        for id in order {
+            let dir = "Resources/CharacterGaze/Character-\(id)"
+            expect(FileManager.default.fileExists(atPath: dir + ".json"), "\(id) 포즈 데이터")
+            for part in ["Eye-left", "Eye-right", "Head-center", "Face-center", "Head-up-left", "Face-down-right"] {
+                expect(FileManager.default.fileExists(atPath: "\(dir)-\(part).png"), "\(id) \(part) 이미지")
+            }
+        }
 
         // 탭이 꺼진 사이 up 을 놓쳤으면 새 down 이 그 버튼의 남은 소비 상태를 지운다.
         var stale = ConsumedMouseButtons()

@@ -231,6 +231,16 @@
         }
       }
     },
+    "Character": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "캐릭터"
+          }
+        }
+      }
+    },
     "Check for Updates…": {
       "localizations": {
         "ko": {

@@ -34,6 +34,8 @@ final class CompanionPreviewWindowController: NSWindowController {
 private final class CompanionPreviewView: NSView {
     private let companion = CharacterCompanion()
     private var tourTimer: Timer?
+    private let picker = NSPopUpButton(frame: NSRect(x: 12, y: 360, width: 180, height: 26), pullsDown: false)
+    private var character = Settings.shared.companionCharacter
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -43,13 +45,31 @@ private final class CompanionPreviewView: NSView {
         layer?.addSublayer(companion.layer)
         addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseMoved, .activeAlways, .inVisibleRect],
                                        owner: self, userInfo: nil))
+        // 캐릭터 고르기(설정은 바꾸지 않는다). OH_MY_GRID_COMPANION_CHARACTER 로 처음 캐릭터를 정할 수 있다.
+        CharacterCompanion.loadIfNeeded()
+        if let id = ProcessInfo.processInfo.environment["OH_MY_GRID_COMPANION_CHARACTER"] { character = id }
+        for id in CharacterCompanion.characterIDs {
+            picker.addItem(withTitle: CharacterCompanion.rigs[id]?.name(for: Settings.shared.language) ?? id)
+            picker.lastItem?.representedObject = id
+        }
+        if let index = CharacterCompanion.characterIDs.firstIndex(of: character) { picker.selectItem(at: index) }
+        picker.target = self
+        picker.action = #selector(pickCharacter)
+        addSubview(picker)
+    }
+
+    @objc private func pickCharacter() {
+        guard let id = picker.selectedItem?.representedObject as? String else { return }
+        character = id
+        companion.start(center: CGPoint(x: bounds.midX.rounded(), y: bounds.midY.rounded()),
+                        contentsScale: window?.backingScaleFactor ?? 2, character: id)
     }
 
     required init?(coder: NSCoder) { nil }
 
     func start(tour: Bool) {
         let center = CGPoint(x: bounds.midX.rounded(), y: bounds.midY.rounded())
-        companion.start(center: center, contentsScale: window?.backingScaleFactor ?? 2)
+        companion.start(center: center, contentsScale: window?.backingScaleFactor ?? 2, character: character)
         guard tour else { return }
         // 머리 둘레를 6초에 한 바퀴(반지름 180pt), 그다음 가로로 훑는다.
         let began = CACurrentMediaTime()

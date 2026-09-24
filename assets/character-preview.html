@@ -14,12 +14,20 @@
 <body>
 <div id="stage"><canvas id="c"></canvas></div>
 <div id="hud">
+  <select id="char"></select>
   커서를 화면 아무 데나 움직여 보세요.
   <label><input type="checkbox" id="slow"> 느리게(×0.25)</label>
   <label><input type="checkbox" id="debug"> 디버그</label>
   <div id="info"></div>
 </div>
-<script src="runtime/poses.js"></script>
+<script>
+// 캐릭터 목록: id → 아트 디렉터리. ?char=<id> 로 고른다(없으면 첫 캐릭터).
+const CHARACTERS = { hoodie: "character-gaze-v1", sweater: "character-gaze-girl" };
+const CHAR = new URLSearchParams(location.search).get("char") in CHARACTERS
+  ? new URLSearchParams(location.search).get("char") : Object.keys(CHARACTERS)[0];
+const DIR = CHARACTERS[CHAR];
+document.write(`<script src="${DIR}/runtime/poses.js"><\/script>`);
+</script>
 <script>
 /*
  * 시선 모델 — 점 눈 캐릭터를 실제 애니메이션에서 움직이는 방식을 따른다.
@@ -34,8 +42,13 @@
  *        머리 위치는 새 포즈 쪽으로 살짝 넘쳤다 돌아오는 스프링으로 튕긴다.
  */
 const C = 360;
-const HEAD = { size: 0.56, top: 0.136 };  // 머리 캔버스 하단 10%가 여백이라 턱은 top + 0.9 * size
-const BODY = { width: 0.62, bottom: 0.92 };
+// 배치는 캐릭터마다 다르다(character.json 의 layout)
+const HEAD = { size: RIG.layout.headSize, top: RIG.layout.headTop };  // 머리 캔버스 하단 10%가 여백
+{
+  const sel = document.getElementById("char");
+  for (const id of Object.keys(CHARACTERS)) sel.add(new Option(id, id, false, id === CHAR));
+  sel.onchange = () => { location.search = "?char=" + sel.value; };
+}
 
 // 가상 화면 깊이(캔버스 비율): 가까운 커서는 작게, 먼 커서는 부드럽게 포화. 눈이 머리보다 먼저 끝까지 간다.
 const EYE_DEPTH = 0.12, HEAD_DEPTH = 0.34;
@@ -279,8 +292,6 @@ function draw() {
 
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   ctx.clearRect(0, 0, C, C);
-  const body = img.body, bw = BODY.width * C, bh = bw * body.height / body.width;
-  ctx.drawImage(body, (C - bw) / 2, BODY.bottom * C - bh, bw, bh);
   const hs = HEAD.size * C, hx = (C - hs) / 2 + L.shift[0] * hs, hy = HEAD.top * C + L.shift[1] * hs;
   ctx.drawImage(headLayer, hx, hy, hs, hs);
   ctx.drawImage(eyeLayer, hx, hy, hs, hs);
@@ -345,8 +356,8 @@ function frame(now) {
 }
 
 (async () => {
-  const jobs = [["body", "runtime/body.png"], ["eye-left", "runtime/eye-left.png"], ["eye-right", "runtime/eye-right.png"]];
-  for (const n of NAMES) jobs.push(["head-" + n, `runtime/head-${n}.png`], ["face-" + n, `runtime/face-${n}.png`]);
+  const jobs = [["eye-left", `${DIR}/runtime/eye-left.png`], ["eye-right", `${DIR}/runtime/eye-right.png`]];
+  for (const n of NAMES) jobs.push(["head-" + n, `${DIR}/runtime/head-${n}.png`], ["face-" + n, `${DIR}/runtime/face-${n}.png`]);
   await Promise.all(jobs.map(async ([k, src]) => { img[k] = await load(src); }));
 
   const q = new URLSearchParams(location.search);

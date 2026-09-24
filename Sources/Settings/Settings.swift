@@ -21,6 +21,13 @@ final class Settings {
         static let keyboardSnapEnabled = "keyboardSnapEnabled"
         static let snapHotkeys = "snapHotkeys"
         static let language = "appLanguage"
+        static let companionCharacter = "companionCharacter"
+    }
+
+    /// 그리드 중앙 캐릭터(`CharacterCompanion` 의 캐릭터 id). 기본은 후드티 소년.
+    var companionCharacter: String {
+        get { defaults.string(forKey: Keys.companionCharacter) ?? CharacterCompanion.defaultCharacter }
+        set { defaults.set(newValue, forKey: Keys.companionCharacter) }
     }
 
     /// 표시 언어. 기본 영어(시스템 언어와 무관).

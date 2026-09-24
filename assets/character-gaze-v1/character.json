@@ -1,0 +1,29 @@
+{
+  "id": "hoodie",
+  "name": {
+    "en": "Hoodie Kid",
+    "ko": "후드티 소년"
+  },
+  "reference": "../app-icon-character/reference-character.png",
+  "description": "The character from the attached character sheet: a small soft matte clay/felt figure with a large round black bob haircut with blunt bangs split into a few chunky locks, a cream-colored face, small round cream ears, a black hoodie and round cream mitten hands. Keep the exact same clay material, colors, proportions and soft studio lighting from the sheet.",
+  "face": "two tall black glossy clay ovals for eyes, no whites, no highlights of other colors. No mouth, no nose, no blush.",
+  "body": "Show ONLY the body, front view: the black hoodie shoulders with the hood around the neck opening and the two round cream hands resting in front on an invisible table edge, exactly like the front view in the sheet.",
+  "layout": {
+    "headSize": 0.66,
+    "headTop": 0.17
+  },
+  "eyeBoxes": {
+    "left": [
+      212,
+      227,
+      234,
+      274
+    ],
+    "right": [
+      308,
+      227,
+      331,
+      274
+    ]
+  }
+}

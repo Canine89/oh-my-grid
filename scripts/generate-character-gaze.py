@@ -1,7 +1,11 @@
 #!/usr/bin/env python3
-"""캐릭터 시선 추적용 파츠(머리 방향별·몸통)를 이미지 모델로 생성한다.
+"""캐릭터 시선 추적용 파츠(머리 9방향·눈 기준 그림·몸통)를 이미지 모델로 생성한다.
 
-사용: scripts/generate-character-gaze.py <출력 디렉터리> <파츠 이름...>
+사용: scripts/generate-character-gaze.py <아트 디렉터리> [파츠 이름...] [--force]
+  파츠를 생략하면 순서대로 전부 만든다: head-center → 8방향 머리 → eyes-ref/*.
+  (몸통 body 는 앱이 얼굴만 띄우므로 기본에서 뺐다. 필요하면 파츠 이름으로 직접 요청한다.)
+캐릭터마다 <아트 디렉터리>/character.json 에 레퍼런스·외형·얼굴·몸통 설명을 둔다
+(작성법은 .agents/skills/clay-gaze-character/SKILL.md).
 키와 모델은 저장소 루트의 .env(OPENAI_API_KEY, OPENAI_IMAGE_MODEL)에서 읽는다.
 이미 있는 파일은 덮어쓰지 않는다(--force 로 재생성).
 """
@@ -14,17 +18,11 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-SHEET = ROOT / "assets/app-icon-character/reference-character.png"
 
-CHARACTER = (
-    "The character from the attached character sheet: a small soft matte clay/felt figure with a large round "
-    "black bob haircut with blunt bangs split into a few chunky locks, a cream-colored face, small round cream ears, "
-    "a black hoodie and round cream mitten hands. Keep the exact same clay material, colors, proportions and "
-    "soft studio lighting from the sheet."
-)
 HEAD_ONLY = (
-    "Show ONLY the head (hair, face, ears) floating by itself: no neck, no hoodie, no body, no hands. "
-    "The face is completely blank: NO eyes, NO mouth, NO nose, NO eyebrows, NO blush, just smooth cream clay skin. "
+    "Show ONLY the head (hair, face, ears) floating by itself: absolutely NO neck (the head ends at the jaw and "
+    "chin, even when tilted back), no clothes, no body, no hands. "
+    "The face is completely blank: NO eyes, NO mouth, NO nose, NO eyebrows, NO blush, just smooth clay skin. "
     "Head centered in the frame, filling about 70% of the canvas height, same size and same head center as the reference. "
     "Fully transparent background, no shadow, no floor, no text."
 )
@@ -33,7 +31,7 @@ HEAD_ONLY = (
 TURN = (
     "This is a real 3D rotation of the whole head ball, clearly visible: the blank cream face patch and the bangs "
     "move across the sphere toward that side, the far side of the face gets narrower and the far ear hides behind the "
-    "head, the near ear moves toward the center, more black hair shows on the opposite side."
+    "head, the near ear moves toward the center, more hair shows on the opposite side."
 )
 DIRECTIONS = {
     "head-left": "Three-quarter view: the head is rotated 40 degrees so the face points toward the LEFT edge of the image.",
@@ -47,18 +45,23 @@ DIRECTIONS = {
 }
 
 
-def parts(out: Path):
+def load_config(out: Path) -> dict:
+    config = json.loads((out / "character.json").read_text())
+    config["reference_path"] = (out / config["reference"]).resolve()
+    return config
+
+
+def parts(out: Path, config: dict):
+    sheet, character = config["reference_path"], config["description"]
     neutral = out / "head-center.png"
     table = {
         "head-center": (
-            [SHEET],
-            f"{CHARACTER} Front view, facing the viewer straight on, perfectly symmetric. {HEAD_ONLY}",
+            [sheet],
+            f"{character} Front view, facing the viewer straight on, perfectly symmetric. {HEAD_ONLY}",
         ),
         "body": (
-            [SHEET],
-            f"{CHARACTER} Show ONLY the body, front view: the black hoodie shoulders with the hood around the neck "
-            "opening and the two round cream hands resting in front on an invisible table edge, exactly like the "
-            "front view in the sheet. NO head, NO hair, NO face: the neck opening of the hoodie is empty. "
+            [sheet],
+            f"{character} {config.get('body', 'Show ONLY the upper body, front view.')} NO head, NO hair, NO face: the neck opening is empty. "
             "Body centered horizontally in the lower half of the canvas. Fully transparent background, no shadow, no text.",
         ),
     }
@@ -68,19 +71,27 @@ def parts(out: Path):
             f"Redraw the SAME clay head from the reference image with identical hair shape, size, colors, clay texture "
             f"and lighting, but turned. {direction} {TURN} {HEAD_ONLY}",
         )
-    # 눈 위치 기준용: 눈 없는 머리에 눈만 그려 넣게 해서, 그 각도에서 눈이 놓일 자리를 얻는다.
-    # 결과 그림은 쓰지 않고 build 단계가 눈 좌표만 검출한다(eyes-ref/).
+    # 눈 위치 기준용: 눈 없는 머리에 얼굴(눈과 캐릭터의 다른 얼굴 요소)을 그려 넣게 해서, 그 각도에서 눈이 놓일
+    # 자리·크기·기울기를 얻는다. build 단계가 이 그림에서 눈만 지워 실제 머리 그림으로 쓴다
+    # (입·볼터치 같은 나머지 얼굴 요소는 머리에 남아 머리와 함께 움직인다).
     for name in ["center", *[n.removeprefix("head-") for n in DIRECTIONS]]:
         table[f"eyes-ref/head-{name}"] = (
-            [out / f"head-{name}.png", SHEET],
-            "The first image is a blank-faced clay head. Add ONLY its two eyes, exactly in the style of the character "
-            "sheet (second image): two tall black glossy clay ovals, no whites, no highlights of other colors. "
-            "Place them where this head's eyes naturally sit for its exact angle and tilt: follow the direction the face "
-            "is pointing, keep them fully visible below the bangs, and draw the far eye slightly narrower on turned views. "
-            "Do not change anything else: same head, hair, ears, size, position, lighting and transparent background. "
-            "No mouth, no nose, no blush.",
+            [out / f"head-{name}.png", sheet],
+            "Edit the FIRST image: it is a blank-faced clay head, and the output must be that same single floating head "
+            "(never a full body, never the second image's pose or clothes). The second image is only a style guide for "
+            f"the face. Add ONLY the face to the head: {config['face']} "
+            "Place the features where they naturally sit for this head's exact angle and tilt: follow the direction the "
+            "face is pointing, keep the eyes fully visible below the bangs, and draw the far eye slightly narrower on "
+            "turned views. Do not change anything else: same head, hair, ears, size, position, lighting and transparent "
+            "background.",
         )
     return table
+
+
+# 서로 의존하므로 단계별로 만든다(방향 머리는 정면 머리를, 눈 기준 그림은 그 방향 머리를 입력으로 쓴다).
+STAGES = [["head-center"], [f"head-{d}" for d in
+          ("left", "right", "up", "down", "up-left", "up-right", "down-left", "down-right")]]
+STAGES.append([f"eyes-ref/{n}" for n in ["head-center", *STAGES[1]]])
 
 
 def load_env():
@@ -119,24 +130,37 @@ def main():
     force = "--force" in sys.argv
     out = Path(args[0]).resolve()
     out.mkdir(parents=True, exist_ok=True)
-    table = parts(out)
-    names = args[1:] or list(table)
+    config = load_config(out)
+    table = parts(out, config)
+    stages = [args[1:]] if args[1:] else STAGES
     env = load_env()
-    jobs = []
-    with ThreadPoolExecutor(max_workers=4) as pool:
-        for name in names:
-            dest = out / f"{name}.png"
-            dest.parent.mkdir(parents=True, exist_ok=True)
-            if dest.exists() and not force:
-                print(f"skip {dest.name} (exists)")
-                continue
-            refs, prompt = table[name]
-            missing = [r for r in refs if not r.exists()]
-            if missing:
-                sys.exit(f"{name}: 레퍼런스 없음 {missing[0].name} (head-center 먼저 생성)")
-            jobs.append(pool.submit(generate, env, refs, prompt, dest))
-        for job in jobs:
-            print(job.result())
+    for names in stages:
+        jobs = []
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            for name in names:
+                dest = out / f"{name}.png"
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                if dest.exists() and not force:
+                    print(f"skip {name} (exists)")
+                    continue
+                refs, prompt = table[name]
+                missing = [r for r in refs if not r.exists()]
+                if missing:
+                    sys.exit(f"{name}: 레퍼런스 없음 {missing[0].name} (앞 단계를 먼저 생성)")
+                jobs.append((name, pool.submit(generate_retry, env, refs, prompt, dest)))
+            for name, job in jobs:
+                print(job.result())
+
+
+def generate_retry(env, refs, prompt, dest, attempts=3):
+    """이미지 API 는 가끔 일시적 서버 오류를 낸다 → 몇 번 다시 시도한다."""
+    for i in range(attempts):
+        try:
+            return generate(env, refs, prompt, dest)
+        except RuntimeError as e:
+            if i == attempts - 1:
+                raise
+            print(f"retry {dest.name}: {e}")
 
 
 if __name__ == "__main__":
