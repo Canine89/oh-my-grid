@@ -3,6 +3,10 @@
 English release notes shown in the update dialog. The Korean history is in `CHANGELOG.md`.
 Each release needs a `## <version>` section in both files.
 
+## 1.14.0
+
+- **Four new characters.** Rei, Cindy, Jini and Toynbee are now in the Character menu in the menu bar.
+
 ## 1.13.0
 
 - **Choose your character.** Pick Hoodie Kid or the new Sweater Girl from the Character menu in the menu bar; it appears the next time you open the grid.
