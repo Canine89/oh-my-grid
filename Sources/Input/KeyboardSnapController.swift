@@ -43,6 +43,7 @@ final class KeyboardSnapController {
         AXWindowController.shared.queryWindow(applicationPID: applicationPID, request: request) { [weak self] result in
             guard let self, self.requestGeneration == generation else { return }
             switch result {
+            case .failure(.cancelled): break
             case .failure(let error): glog("Keyboard snap failed: \(error)"); PermissionNotice.show(text: error.message)
             case .success(let snapshot): self.place(action, snapshot: snapshot, generation: generation)
             }
@@ -60,11 +61,14 @@ final class KeyboardSnapController {
                                               outerMargin: Settings.shared.outerMargin,
                                               innerGap: Settings.shared.innerGap)
         }
-        AXWindowController.shared.setFrame(target, for: snapshot.element, request: request) { [weak self] result in
+        AXWindowController.shared.setFrame(target, for: snapshot.element,
+                                           usableBounds: usable, allowConstrainedFit: true,
+                                           request: request) { [weak self] result in
             guard let self, self.requestGeneration == generation else { return }
             switch result {
             case .success(let actual):
                 self.showFlash(rect: actual.frame, action: action, screen: screen, displayBounds: display.bounds)
+            case .failure(.cancelled): break
             case .failure(let error): glog("Keyboard snap failed: \(error)"); PermissionNotice.show(text: error.message)
             }
         }

@@ -354,6 +354,80 @@ struct RegressionTests {
         expect(!privacyText.contains("github.com/Canine89/oh-my-grid/"), "no links into the private repository")
         expect(!Brand.releaseNotesURL.absoluteString.contains("Canine89/oh-my-grid/"), "release notes use the public repository")
 
+        // 듀얼 모니터 오른쪽/아래쪽 끝 경계(x == maxX, y == maxY) 및 맞닿은 경계면 판정.
+        let leftStudio = CGRect(x: 0, y: 0, width: 2560, height: 1440)
+        let rightStudio = CGRect(x: 2560, y: 0, width: 2560, height: 1440)
+        let dualStudios: [(id: CGDirectDisplayID, bounds: CGRect)] = [(5, leftStudio), (2, rightStudio)]
+        let dualBounds = dualStudios.map(\.bounds)
+        expect(ScreenGeometry.displayContaining(cgPoint: CGPoint(x: 5120, y: 700), among: dualStudios)?.id == 2,
+               "exact maxX boundary stays on rightmost display instead of falling back to main")
+        expect(ScreenGeometry.displayContaining(cgPoint: CGPoint(x: 3800, y: 1440), among: dualStudios)?.id == 2,
+               "exact maxY boundary stays on secondary display")
+        expect(ScreenGeometry.displayContaining(cgPoint: CGPoint(x: 5122, y: 700), among: dualStudios)?.id == 2,
+               "slight cursor overshoot resolves to nearest display")
+        expect(ScreenGeometry.edgeMatch(at: CGPoint(x: 5120, y: 700), bounds: rightStudio, threshold: 12, neighbors: dualBounds)
+               == .init(zone: .right, isShared: false),
+               "outer right edge at exact maxX snaps immediately")
+        expect(ScreenGeometry.edgeMatch(at: CGPoint(x: 2554, y: 700), bounds: leftStudio, threshold: 12, neighbors: dualBounds)
+               == .init(zone: .right, isShared: true),
+               "shared right edge on left monitor supports dwell snap")
+        expect(ScreenGeometry.edgeMatch(at: CGPoint(x: 2566, y: 700), bounds: rightStudio, threshold: 12, neighbors: dualBounds)
+               == .init(zone: .left, isShared: true),
+               "shared left edge on right monitor supports dwell snap")
+        expect(ScreenGeometry.edgeMatch(at: CGPoint(x: 2554, y: 4), bounds: leftStudio, threshold: 12, neighbors: dualBounds)
+               == .init(zone: .top, isShared: false),
+               "corner prefers immediate outer edge over shared edge")
+        expect(ScreenGeometry.edgeMatch(at: CGPoint(x: 1508, y: 4), bounds: laptop, threshold: 12, neighbors: stacked)
+               == .init(zone: .right, isShared: false),
+               "corner under stacked display prefers outer vertical edge")
+
+        // 오른쪽 절반에 타일돼 있던 창을 타이틀바 중앙에서 끌어 크기가 복원될 때 왼쪽 테두리 리사이즈로 오판하지 않는다.
+        let rightTiled = CGRect(x: 1280, y: 30, width: 1280, height: 1410)
+        let untiledAtRight = CGRect(x: 1660, y: 48, width: 900, height: 1000)
+        expect(ScreenGeometry.isWindowMove(from: rightTiled, to: untiledAtRight, minimumDistance: 6,
+                                           startPoint: CGPoint(x: 1900, y: 48)),
+               "dragging a right-tiled window from its title bar is a move even if maxX stays at screen edge")
+        expect(!ScreenGeometry.isWindowMove(from: rightTiled, to: CGRect(x: 1000, y: 30, width: 1560, height: 1410),
+                                            minimumDistance: 6, startPoint: CGPoint(x: 1282, y: 500)),
+               "dragging near left border is still rejected as border resize")
+
+        // 앱 최소·최대 크기 제한 시 선택 영역 안 정렬 및 모니터 넘침 방지.
+        let studioUsable = CGRect(x: 65, y: 30, width: 2495, height: 1410)
+        let narrowRightCell = CGRect(x: 2144, y: 30, width: 416, height: 1410)
+        let minWidthFitted = ScreenGeometry.fittedRect(for: CGSize(width: 520, height: 1410),
+                                                       target: narrowRightCell, within: studioUsable)
+        expect(minWidthFitted == CGRect(x: 2040, y: 30, width: 520, height: 1410),
+               "min-width clamped window at right edge aligns flush to maxX without spilling onto next monitor")
+        let narrowLeftCell = CGRect(x: 65, y: 30, width: 416, height: 1410)
+        expect(ScreenGeometry.fittedRect(for: CGSize(width: 520, height: 1410),
+                                         target: narrowLeftCell, within: studioUsable).minX == 65,
+               "min-width clamped window at left edge stays flush to usable minX")
+        let fixedPopup = CGSize(width: 480, height: 600)
+        expect(ScreenGeometry.fittedRect(for: fixedPopup,
+                                         target: CGRect(x: 1312, y: 30, width: 1248, height: 1410),
+                                         within: studioUsable).maxX == 2560,
+               "fixed-size window snapped to right half aligns flush right")
+        expect(ScreenGeometry.fittedRect(for: fixedPopup, target: studioUsable, within: studioUsable)
+               == CGRect(x: 1073, y: 435, width: 480, height: 600),
+               "fixed-size window snapped to maximize centers cleanly")
+        expect(ScreenGeometry.fittedRect(for: CGSize(width: 749, height: 945),
+                                         target: cellTarget,
+                                         within: CGRect(x: 0, y: 25, width: 1512, height: 957)).origin == cellTarget.origin,
+               "terminal size-increment shortfall keeps top-left origin")
+
+        // 드래그 중 실시간 WindowServer 프레임 대조 및 자기 자신 프로세스 제외.
+        let movingCandidate = AXWindowController.WindowCandidate(windowID: 77, pid: 100, frame: bounds)
+        let movedFrame = bounds.offsetBy(dx: 240, dy: 80)
+        expect(AXWindowController.matchesCandidate(WindowSnapshot(element: element, frame: movedFrame.offsetBy(dx: 8, dy: -4), pid: 100),
+                                                   candidate: movingCandidate, liveFrame: movedFrame, motionTolerance: 28),
+               "moving window matches live WindowServer bounds during active drag")
+        expect(!AXWindowController.matchesCandidate(WindowSnapshot(element: element, frame: CGRect(x: movedFrame.minX, y: movedFrame.minY, width: 600, height: 400), pid: 100),
+                                                    candidate: movingCandidate, liveFrame: movedFrame, motionTolerance: 28),
+               "different-sized window of same app is rejected even during drag")
+        expect(AXWindowController.candidateWindow(in: [windowInfo(pid: getpid(), layer: 0), windowInfo(pid: 2, layer: 0)],
+                                                  at: CGPoint(x: 100, y: 100))?.pid == 2,
+               "own process windows are excluded from drag candidates")
+
         print("PASS: \(checks) regression checks (Release optimization)")
     }
 }

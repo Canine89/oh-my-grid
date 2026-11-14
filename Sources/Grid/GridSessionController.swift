@@ -24,19 +24,22 @@ final class GridSessionController {
 
     private(set) var isArmed = false
     /// 우클릭-업으로 선택이 잠긴 뒤(좌버튼 해제 대기 중)면 true.
-    var hasPending: Bool { pendingWindow != nil }
+    var hasPending: Bool { pendingWindow != nil || pendingCandidate != nil }
 
     private var placementRequest = WindowRequest()
+    private var dragLookupRequest = WindowRequest()
     /// 커밋된 창 배치(적용+검증)의 취소 토큰. `beginDrag`의 매 클릭 `cancel()`에는 살아남고,
     /// 새 그리드 무장·같은 창 재드래그·새 커밋 때만 교체/취소된다.
     private var activePlacement: WindowRequest?
     /// `activePlacement`가 옮기는 창. 다른 창을 드래그할 때는 그 배치를 끊지 않는다.
     private var activePlacementWindow: AXUIElement?
+    private var activePlacementWindowID: CGWindowID?
     private var sessionGeneration = 0
     private var commitWhenReady = false
     private var checkingDrag = false
     private var latestDragPoint: CGPoint?
     private var targetWindow: AXUIElement?
+    private var targetWindowID: CGWindowID?
     private var displayBounds: CGRect = .zero
     private var anchor = ScreenGeometry.Cell(col: 0, row: 0)
     private var current = ScreenGeometry.Cell(col: 0, row: 0)
@@ -45,20 +48,22 @@ final class GridSessionController {
     // 좌버튼을 뗄 때 한 번에 스냅할 목표. 그 전까지는 창을 건드리지 않아(드래그를 그대로 둬서)
     // 번쩍임 없이 마지막에 딱 한 번만 이동한다.
     private var pendingWindow: AXUIElement?
+    private var pendingCandidate: AXWindowController.WindowCandidate?
     private var pendingFrame: CGRect?
+    private var pendingUsableBounds: CGRect?
 
     private var watchdog: Timer?
     private let watchdogTimeout: TimeInterval = 15
 
     // MARK: 가장자리 절반 스냅 (일반 드래그) 상태
-    /// 드래그 중인 후보 창. 비용이 큰 AX 조회를 클릭마다 하지 않으려고 **첫 드래그 시점에 비동기**로 캡처.
+    /// WindowServer 메타데이터 전용 경량 큐(대상 앱 AX IPC 없음 → 클릭·텍스트 선택 시 지연/타임아웃 0).
+    private let windowProbeQueue = DispatchQueue(label: "com.goldenrabbit.ohmygrid.window-probe", qos: .userInteractive)
+    /// 마우스 다운 시점의 후보 창 메타데이터(`windowID`, `pid`, 초기 프레임).
+    private var dragWindowCandidate: AXWindowController.WindowCandidate?
+    /// 드래그가 확정된 뒤 비동기로 해석해 둔 AX 창 요소.
     private var dragCandidate: AXUIElement?
-    /// 후보 창의 초기 프레임(CG 전역). 가장자리 진입 시 이동/리사이즈 판별에 사용.
-    private var dragInitialFrame: CGRect?
-    /// 마우스 다운 지점(후보 창 조회 위치). 드래그가 시작될 때까지 AX는 건드리지 않는다.
+    /// 마우스 다운 지점(드래그 거리·테두리 리사이즈 판별 기준).
     private var dragStartPoint: CGPoint?
-    /// 이번 드래그에서 후보 창을 아직 캡처하지 않았으면 true(첫 드래그 이벤트에서 1회 캡처).
-    private var needsCandidate = false
     /// 비동기 캡처 무효화 토큰(클릭이 빠르게 반복되거나 취소될 때 stale 결과 방지).
     private var dragToken = 0
     /// 후보 창이 실제로 이동해 "창 드래그"로 확정되었는지(텍스트 선택/리사이즈 오작동 방지).
@@ -71,9 +76,13 @@ final class GridSessionController {
     private var edgeUsable: CGRect = .zero
     private var edgeScreen: NSScreen?
     private var edgeDisplayBounds: CGRect = .zero
+    /// 인접 모니터와 맞닿은 경계면에서 통과 드래그와 스냅 의도를 구분하는 짧은 홀드 타이머.
+    private var sharedEdgeTimer: Timer?
+    private var pendingSharedEdge: (displayID: CGDirectDisplayID, zone: ScreenGeometry.EdgeZone)?
+    private let sharedEdgeDwellInterval: TimeInterval = 0.22
     /// 가장자리 밴드 폭(px)과 창 드래그 확정 최소 이동거리(px).
     private let edgeThreshold: CGFloat = 12
-    private let dragConfirmDistance: CGFloat = 8
+    private let dragConfirmDistance: CGFloat = 6
 
     /// 좌드래그 도중 우클릭 시점에 호출. 성공 시 true(이벤트 탭이 우클릭을 소비).
     /// 창은 **이동시키지 않고** 그리드만 띄운다(드래그는 OS가 계속 처리 → 창은 커서를 따라감).
@@ -94,6 +103,10 @@ final class GridSessionController {
         }
         glog("arm 성공 display=\(display.id) bounds=\(rs(display.bounds))")
 
+        // 드래그 시작 때 잡아 둔 후보 창이 있으면 빠르게 이동 중이어도 대상을 놓치지 않게 힌트로 넘긴다.
+        let candidateHint = dragWindowCandidate
+        let preResolvedWindow = dragConfirmed ? dragCandidate : nil
+
         // 가장자리 미리보기가 떠 있었다면 정리(그리드와 상호 배타).
         overlay?.orderOut(nil)
         hideEdgePreview()
@@ -104,14 +117,18 @@ final class GridSessionController {
         activePlacement?.cancel()
         activePlacement = nil
         activePlacementWindow = nil
+        activePlacementWindowID = nil
         sessionGeneration &+= 1
         let generation = sessionGeneration
         commitWhenReady = false
         targetWindow = nil
+        targetWindowID = candidateHint?.windowID
         // 셀 계산은 메뉴바/Dock을 제외한 사용 영역 기준 → 스냅 창이 Dock·상단바와 안 겹침.
         displayBounds = ScreenGeometry.cgVisibleBounds(for: screen)
         pendingWindow = nil
+        pendingCandidate = nil
         pendingFrame = nil
+        pendingUsableBounds = nil
 
         let cols = Settings.shared.columns
         let rows = Settings.shared.rows
@@ -134,7 +151,15 @@ final class GridSessionController {
 
         isArmed = true
         startWatchdog()
-        AXWindowController.shared.queryWindow(at: point, request: placementRequest) { [weak self] result in
+
+        if let preResolvedWindow {
+            targetWindow = preResolvedWindow
+            win.fadeIn()
+            return true
+        }
+
+        AXWindowController.shared.queryWindow(at: point, candidateHint: candidateHint,
+                                              request: placementRequest) { [weak self] result in
             guard let self, self.sessionGeneration == generation, self.isArmed else { return }
             switch result {
             case .success(let snapshot):
@@ -143,7 +168,7 @@ final class GridSessionController {
                 else { self.overlay?.fadeIn() }
             case .failure(let error):
                 self.cancel()
-                PermissionNotice.show(text: error.message)
+                if error != .cancelled { PermissionNotice.show(text: error.message) }
             }
         }
         return true
@@ -167,6 +192,8 @@ final class GridSessionController {
         guard isArmed else { return }
         if let window = targetWindow {
             pendingWindow = window
+            pendingCandidate = nil
+            pendingUsableBounds = displayBounds
             pendingFrame = applyGaps(currentSelectionRect())
             glog("lockSelection 목표=\(rs(pendingFrame!))")
         }
@@ -182,11 +209,18 @@ final class GridSessionController {
             commitWhenReady = true
             return
         }
+        let windowID = targetWindowID
         if isArmed { lockSelection() }
-        guard let window = pendingWindow, let frame = pendingFrame else { return }
+        guard let frame = pendingFrame, (pendingWindow != nil || pendingCandidate != nil) else { return }
+        let window = pendingWindow
+        let candidate = pendingCandidate
+        let usable = pendingUsableBounds
         pendingWindow = nil
+        pendingCandidate = nil
         pendingFrame = nil
+        pendingUsableBounds = nil
         targetWindow = nil
+        targetWindowID = nil
         commitWhenReady = false
         // 커밋된 배치는 전용 토큰으로 진행 — 다음 클릭(beginDrag→cancel)이 세대를 올려도 중단되지 않는다.
         // 이전에는 스냅 직후 아무 곳이나 클릭하면 크기 적용·검증이 끊겨 "스냅이 안 된" 것처럼 보였다.
@@ -194,22 +228,53 @@ final class GridSessionController {
         let request = WindowRequest()
         activePlacement = request
         activePlacementWindow = window
+        activePlacementWindowID = candidate?.windowID ?? windowID
         // Let the OS finish its drag before applying the final frame once.
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { [weak self] in
             guard let self, !request.isCancelled else { return }
-            AXWindowController.shared.setFrame(frame, for: window, request: request) { [weak self] result in
-                if let self, self.activePlacement === request {
-                    self.activePlacement = nil
-                    self.activePlacementWindow = nil
+            if let window {
+                self.applyCommittedFrame(frame, usable: usable, to: window, request: request)
+            } else if let candidate {
+                AXWindowController.shared.queryWindow(candidateHint: candidate, request: request) { [weak self] lookup in
+                    guard let self, !request.isCancelled else { return }
+                    switch lookup {
+                    case .success(let snapshot):
+                        if self.activePlacement === request { self.activePlacementWindow = snapshot.element }
+                        self.applyCommittedFrame(frame, usable: usable, to: snapshot.element, request: request)
+                    case .failure(.cancelled):
+                        if self.activePlacement === request {
+                            self.activePlacement = nil
+                            self.activePlacementWindow = nil
+                            self.activePlacementWindowID = nil
+                        }
+                    case .failure(let error):
+                        if self.activePlacement === request {
+                            self.activePlacement = nil
+                            self.activePlacementWindow = nil
+                            self.activePlacementWindowID = nil
+                        }
+                        PermissionNotice.show(text: error.message)
+                    }
                 }
-                switch result {
-                case .success(let actual):
-                    NotificationCenter.default.post(name: .gridSnapCommitted, object: nil,
-                                                    userInfo: ["pid": actual.pid])
-                    glog("grid snap applied: \(rs(actual.frame))")
-                case .failure(.cancelled): break
-                case .failure(let error): PermissionNotice.show(text: error.message)
-                }
+            }
+        }
+    }
+
+    private func applyCommittedFrame(_ frame: CGRect, usable: CGRect?, to window: AXUIElement, request: WindowRequest) {
+        AXWindowController.shared.setFrame(frame, for: window, usableBounds: usable,
+                                           allowConstrainedFit: true, request: request) { [weak self] result in
+            if let self, self.activePlacement === request {
+                self.activePlacement = nil
+                self.activePlacementWindow = nil
+                self.activePlacementWindowID = nil
+            }
+            switch result {
+            case .success(let actual):
+                NotificationCenter.default.post(name: .gridSnapCommitted, object: nil,
+                                                userInfo: ["pid": actual.pid])
+                glog("grid snap applied: \(rs(actual.frame))")
+            case .failure(.cancelled): break
+            case .failure(let error): PermissionNotice.show(text: error.message)
             }
         }
     }
@@ -223,95 +288,145 @@ final class GridSessionController {
         teardownOverlay()
         clearEdgeDrag()
         targetWindow = nil
+        targetWindowID = nil
         pendingWindow = nil
+        pendingCandidate = nil
         pendingFrame = nil
+        pendingUsableBounds = nil
         isArmed = false
     }
 
     // MARK: - 가장자리 절반 스냅
 
-    /// leftMouseDown 시 호출 — 다운 지점만 기록한다(AX 조회 없음 → 클릭 전달 지연 없음).
-    /// 실제 후보 창 조회는 첫 드래그 이벤트에서 비동기로 1회만 한다(순수 클릭은 AX를 전혀 안 함).
+    /// leftMouseDown 시 호출 — 다운 지점을 기록하고 백그라운드에서 WindowServer 후보 메타데이터만 잡는다.
+    /// 대상 앱 AX IPC는 창이 실제로 움직인 것이 확인될 때까지 호출하지 않으므로 순수 클릭·텍스트 선택에 영향이 없다.
     func beginDrag(at point: CGPoint) {
         cancel()
         sessionGeneration &+= 1
         clearEdgeDrag()
         // 매 좌클릭마다 불리는 콜백 경로 — IPC 없는 캐시 값만 사용.
-        guard Settings.shared.edgeSnapEnabled, AccessibilityPermission.lastKnownGranted else { return }
+        guard (Settings.shared.edgeSnapEnabled || Settings.shared.enabled),
+              AccessibilityPermission.lastKnownGranted else { return }
         dragStartPoint = point
-        needsCandidate = true
-    }
-
-    /// 첫 드래그 이벤트에서 후보 창/초기 origin을 **비동기로** 캡처한다.
-    /// 이벤트 탭 콜백을 막지 않도록 main 큐로 넘긴다 → 다른 앱 입력이 지연되지 않는다.
-    private func captureCandidateAsync() {
-        guard let start = dragStartPoint else { return }
         dragToken &+= 1
         let token = dragToken
-        AXWindowController.shared.queryWindow(at: start) { [weak self] result in
-            guard let self, self.dragToken == token else { return }
-            guard case .success(let snapshot) = result else { return }
-            self.dragCandidate = snapshot.element
-            self.dragInitialFrame = snapshot.frame
-            if let point = self.latestDragPoint { self.updateEdgeDrag(to: point) }
+        windowProbeQueue.async { [weak self] in
+            let candidate = AXWindowController.windowCandidate(at: point)
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated {
+                    guard let self, self.dragToken == token, !self.isArmed else { return }
+                    self.dragWindowCandidate = candidate
+                    if let latest = self.latestDragPoint { self.updateEdgeDrag(to: latest) }
+                }
+            }
         }
     }
 
-    /// leftMouseDragged(그리드 비무장 시) 호출 — 가장자리 존을 판정하고 미리보기를 갱신한다.
+    /// leftMouseDragged(그리드 비무장 시) 호출 — 창 이동을 확정하고 가장자리 존 미리보기를 갱신한다.
     func updateEdgeDrag(to point: CGPoint) {
         guard !isArmed, Settings.shared.edgeSnapEnabled else { return }
         latestDragPoint = point
-        // 첫 드래그에서만 후보 창을 비동기 캡처(순수 클릭이었다면 여기 도달 안 함 → AX 없음).
-        if needsCandidate {
-            needsCandidate = false
-            captureCandidateAsync()
-        }
-        guard dragCandidate != nil, !dragRejected else { return }   // 캡처 전이면 다음 이벤트에서 처리
-        guard let display = ScreenGeometry.displayContaining(cgPoint: point),
-              let screen = ScreenGeometry.screen(for: display.id) else { return }
+        guard let start = dragStartPoint, let candidate = dragWindowCandidate, !dragRejected else { return }
 
-        let zone = ScreenGeometry.edgeZone(at: point, bounds: display.bounds, threshold: edgeThreshold,
-                                           neighbors: ScreenGeometry.allDisplays().map(\.bounds))
-        guard let zone else {
-            if currentZone != nil { hideEdgePreview() }
-            return
-        }
-
-        // 실제 창 드래그인지 확정(초기 origin 대비 이동). 아직이면 미리보기 보류.
+        // 1) 창이 실제로 움직였는지 WindowServer 프레임으로 먼저 확정(가장자리 도달 전에도 미리 확정해 둔다).
         if !dragConfirmed {
-            guard !checkingDrag, let initial = dragInitialFrame, let candidate = dragCandidate else { return }
+            guard !checkingDrag,
+                  hypot(point.x - start.x, point.y - start.y) >= dragConfirmDistance else { return }
             checkingDrag = true
             let token = dragToken
-            AXWindowController.shared.inspect(candidate) { [weak self] result in
-                guard let self else { return }
-                // 토큰이 바뀌었어도(새 드래그 시작) 반드시 리셋 — 남으면 이후 모든 엣지 스냅이 막힌다.
-                self.checkingDrag = false
-                guard self.dragToken == token else { return }
-                guard case .success(let snapshot) = result else { return }
-                // 스냅 배치가 아직 진행 중인 창은 크기가 바뀌는 중이라 리사이즈 판정을 하지 않는다.
-                let beingPlaced = self.activePlacementWindow.map { CFEqual($0, candidate) } ?? false
-                if !beingPlaced, ScreenGeometry.isBorderResize(from: initial, to: snapshot.frame) {
-                    // 위·왼쪽 테두리 리사이즈도 origin 이 움직인다 — 창 이동이 아니다.
-                    self.dragRejected = true
-                    return
-                }
-                if ScreenGeometry.isWindowMove(from: initial, to: snapshot.frame,
-                                               minimumDistance: self.dragConfirmDistance)
-                    || (beingPlaced && hypot(snapshot.frame.minX - initial.minX,
-                                             snapshot.frame.minY - initial.minY) >= self.dragConfirmDistance) {
-                    self.dragConfirmed = true
-                    // 사용자가 **같은 창**을 다시 잡았다 → 진행 중이던 배치 검증이 드래그와 싸우지 않게 중단.
-                    if beingPlaced {
-                        self.activePlacement?.cancel()
-                        self.activePlacement = nil
-                        self.activePlacementWindow = nil
+            let pointerDistance = hypot(point.x - start.x, point.y - start.y)
+            windowProbeQueue.async { [weak self] in
+                let live = AXWindowController.liveWindowFrame(windowID: candidate.windowID)
+                let tornOff: AXWindowController.WindowCandidate? = {
+                    guard pointerDistance >= 32,
+                          live == nil || ScreenGeometry.matches(live!, target: candidate.frame),
+                          let current = AXWindowController.windowCandidate(at: point),
+                          current.windowID != candidate.windowID else { return nil }
+                    return current
+                }()
+                DispatchQueue.main.async {
+                    MainActor.assumeIsolated {
+                        guard let self else { return }
+                        self.checkingDrag = false
+                        guard self.dragToken == token, !self.isArmed else { return }
+                        if let tornOff {
+                            // 브라우저 탭을 끌어 새 창으로 분리한 경우 새 창을 추적 대상으로 교체한다.
+                            self.dragWindowCandidate = tornOff
+                            return
+                        }
+                        guard let liveFrame = live else { return }
+                        let beingPlaced = (self.activePlacementWindowID != nil &&
+                                           self.activePlacementWindowID == candidate.windowID)
+                            || (self.activePlacementWindow != nil && self.dragCandidate != nil &&
+                                CFEqual(self.activePlacementWindow, self.dragCandidate))
+                        if !beingPlaced,
+                           ScreenGeometry.isBorderResize(from: candidate.frame, to: liveFrame, startPoint: start) {
+                            self.dragRejected = true
+                            return
+                        }
+                        if ScreenGeometry.isWindowMove(from: candidate.frame, to: liveFrame,
+                                                       minimumDistance: self.dragConfirmDistance, startPoint: start)
+                            || (beingPlaced && hypot(liveFrame.minX - candidate.frame.minX,
+                                                     liveFrame.minY - candidate.frame.minY) >= self.dragConfirmDistance) {
+                            self.dragConfirmed = true
+                            if beingPlaced {
+                                self.activePlacement?.cancel()
+                                self.activePlacement = nil
+                                self.activePlacementWindow = nil
+                                self.activePlacementWindowID = nil
+                            }
+                            self.resolveDraggedAXWindow(at: point, candidate: candidate, token: token)
+                            if let latest = self.latestDragPoint { self.updateEdgeDrag(to: latest) }
+                        }
                     }
-                    if let point = self.latestDragPoint { self.updateEdgeDrag(to: point) }
                 }
             }
             return
         }
 
+        // 2) 디스플레이 및 가장자리 존 판정.
+        let allDisplays = ScreenGeometry.allDisplays()
+        guard let display = ScreenGeometry.displayContaining(cgPoint: point, among: allDisplays),
+              let screen = ScreenGeometry.screen(for: display.id) else { return }
+
+        guard let match = ScreenGeometry.edgeMatch(at: point, bounds: display.bounds, threshold: edgeThreshold,
+                                                   neighbors: allDisplays.map(\.bounds)) else {
+            cancelSharedEdgeDwell()
+            if currentZone != nil { hideEdgePreview() }
+            return
+        }
+
+        if !match.isShared {
+            cancelSharedEdgeDwell()
+            activateEdgeZone(match.zone, display: display, screen: screen)
+            return
+        }
+
+        // 인접 모니터와 맞닿은 경계면: 이미 해당 경계 미리보기가 켜져 있으면 유지하고,
+        // 처음 닿았을 때는 옆 모니터로 넘기는 통과 동작과 구분하기 위해 잠깐 멈췄을 때만 켠다.
+        if currentZone == match.zone && edgeDisplayBounds == display.bounds {
+            activateEdgeZone(match.zone, display: display, screen: screen)
+            return
+        }
+        if currentZone != nil { hideEdgePreview() }
+        scheduleSharedEdgeDwell(zone: match.zone, display: display, screen: screen)
+    }
+
+    private func resolveDraggedAXWindow(at point: CGPoint, candidate: AXWindowController.WindowCandidate, token: Int) {
+        dragLookupRequest.cancel()
+        let request = WindowRequest()
+        dragLookupRequest = request
+        AXWindowController.shared.queryWindow(at: point, candidateHint: candidate, request: request) { [weak self] result in
+            guard let self, self.dragToken == token, !self.isArmed else { return }
+            if case .success(let snapshot) = result {
+                self.dragCandidate = snapshot.element
+            }
+        }
+    }
+
+    private func activateEdgeZone(_ zone: ScreenGeometry.EdgeZone,
+                                  display: (id: CGDirectDisplayID, bounds: CGRect),
+                                  screen: NSScreen) {
         edgeScreen = screen
         edgeDisplayBounds = display.bounds
         edgeUsable = ScreenGeometry.cgVisibleBounds(for: screen)
@@ -320,11 +435,51 @@ final class GridSessionController {
         currentZone = zone
     }
 
+    private func scheduleSharedEdgeDwell(zone: ScreenGeometry.EdgeZone,
+                                         display: (id: CGDirectDisplayID, bounds: CGRect),
+                                         screen: NSScreen) {
+        if let pending = pendingSharedEdge, pending.displayID == display.id, pending.zone == zone {
+            return
+        }
+        cancelSharedEdgeDwell()
+        pendingSharedEdge = (display.id, zone)
+        let token = dragToken
+        let timer = Timer(timeInterval: sharedEdgeDwellInterval, repeats: false) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self, self.dragToken == token, !self.isArmed,
+                      self.dragConfirmed, !self.dragRejected,
+                      let point = self.latestDragPoint else { return }
+                self.pendingSharedEdge = nil
+                self.sharedEdgeTimer = nil
+                let allDisplays = ScreenGeometry.allDisplays()
+                guard let curDisplay = ScreenGeometry.displayContaining(cgPoint: point, among: allDisplays),
+                      curDisplay.id == display.id,
+                      let curScreen = ScreenGeometry.screen(for: curDisplay.id),
+                      let match = ScreenGeometry.edgeMatch(at: point, bounds: curDisplay.bounds,
+                                                           threshold: self.edgeThreshold,
+                                                           neighbors: allDisplays.map(\.bounds)),
+                      match.zone == zone else { return }
+                self.activateEdgeZone(zone, display: curDisplay, screen: curScreen)
+            }
+        }
+        sharedEdgeTimer = timer
+        RunLoop.main.add(timer, forMode: .common)
+    }
+
+    private func cancelSharedEdgeDwell() {
+        sharedEdgeTimer?.invalidate()
+        sharedEdgeTimer = nil
+        pendingSharedEdge = nil
+    }
+
     /// leftMouseUp 시 호출 — 확정된 존이 있으면 pending 목표로 설정한다(실제 스냅은 `commitPending`).
     func endEdgeDrag() {
-        if dragConfirmed, let zone = currentZone, let window = dragCandidate {
-            pendingWindow = window
+        if dragConfirmed, let zone = currentZone, (dragCandidate != nil || dragWindowCandidate != nil) {
+            pendingWindow = dragCandidate
+            pendingCandidate = dragCandidate == nil ? dragWindowCandidate : nil
+            pendingUsableBounds = edgeUsable
             pendingFrame = applyGaps(ScreenGeometry.rect(for: zone, usable: edgeUsable), within: edgeUsable)
+            targetWindowID = dragWindowCandidate?.windowID
             glog("엣지 스냅 목표 zone=\(zone) frame=\(rs(pendingFrame!))")
             hideEdgePreview()
         }
@@ -348,6 +503,7 @@ final class GridSessionController {
     }
 
     private func hideEdgePreview() {
+        cancelSharedEdgeDwell()
         teardownOverlay()
         currentZone = nil
     }
@@ -355,13 +511,15 @@ final class GridSessionController {
     /// 엣지 드래그 추적 상태 초기화(미리보기 오버레이는 건드리지 않음 — 호출부에서 별도 정리).
     private func clearEdgeDrag() {
         dragToken &+= 1            // 진행 중인 비동기 캡처 무효화
+        dragLookupRequest.cancel()
+        dragLookupRequest = WindowRequest()
+        cancelSharedEdgeDwell()
         checkingDrag = false
         latestDragPoint = nil
+        dragWindowCandidate = nil
         dragCandidate = nil
-        dragInitialFrame = nil
         dragRejected = false
         dragStartPoint = nil
-        needsCandidate = false
         dragConfirmed = false
         currentZone = nil
         edgeScreen = nil

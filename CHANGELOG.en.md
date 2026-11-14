@@ -3,6 +3,12 @@
 English release notes shown in the update dialog. The Korean history is in `CHANGELOG.md`.
 Each release needs a `## <version>` section in both files.
 
+## 1.14.2
+
+- **Improved edge snapping across multiple displays.** Shared borders between displays still let you drag windows across freely, and holding at the border briefly snaps to that half of the display. Fixed snapping dropping out at the far right and bottom edges of secondary displays.
+- **Cleaner placement for size-constrained and fixed-size windows.** Instead of failing when a grid selection is narrower than an app’s minimum size, windows now align cleanly within the selected area and stay inside the screen without spilling onto adjacent displays.
+- Fixed missed window lookups during fast drags and restored sizes in Chromium and Electron apps.
+
 ## 1.14.1
 
 - Redrawn all nine head directions for Sweater Girl, Rei, Cindy, Jini and Toynbee, with eye placement that follows the head as it looks up, down and sideways.
