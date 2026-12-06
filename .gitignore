@@ -25,3 +25,6 @@ __pycache__/
 
 # 생성 과정에서 보관한 미채택 시안(최종 에셋은 별도 추적)
 assets/character-gaze-*/rejected/
+
+# 비밀값 — 절대 커밋 금지 (백업은 ~/oh-my-grid-secrets)
+secrets/

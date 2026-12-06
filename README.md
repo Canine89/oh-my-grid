@@ -3,9 +3,9 @@
 드래그하던 창을 그리드에 맞춰 배치하는 macOS 창 정렬 도구.
 메뉴 막대 상주(`LSUIElement`), macOS 26 (Tahoe) 이상, English / 한국어.
 
-> **비공개 저장소 — 1인 버전관리용. 공개로 되돌리지 말 것.**
-> `secrets/` 에 Sparkle 서명 개인키가 평문으로 있다 → [secrets/README.md](secrets/README.md)
-> 유료 전환(2026-09-21)으로 소스를 비공개로 돌리고 Homebrew 배포를 중단했다.
+> **공개 저장소 — 1인 버전관리용.** 비밀값(서명 개인키 등)은 절대 커밋하지 않는다.
+> 2026-09-21 유료 전환으로 비공개로 돌렸다가, 2026-12-06 히스토리에서 `secrets/` 를
+> 제거한 뒤 다시 공개했다. Homebrew 배포는 중단 상태다.
 > 고객이 읽을 문서는 여기가 아니라 판매 사이트에 게시한다.
 
 ## 개발
@@ -40,7 +40,7 @@ Sparkle 은 appcast 를 익명으로 받으므로 비공개 저장소로는 자�
 
 업데이트 서명키는 키체인의 **`oh-my-grid` 전용 계정**에 있다. 기본 `ed25519` 계정은
 다른 앱과 공유돼 덮어쓰이므로 쓰지 않는다(1.9.1 사고, 1.10.0 직전 재발).
-백업은 [`secrets/sparkle-private-key.txt`](secrets/sparkle-private-key.txt) 에 있다 —
+백업은 저장소 밖 `~/oh-my-grid-secrets/sparkle-private-key.txt` 에 있다(`secrets/` 는 `.gitignore`) —
 분실하면 기존 설치본에 업데이트를 영구히 못 보낸다.
 
 ## 문서
